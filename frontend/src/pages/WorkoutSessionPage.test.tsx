@@ -594,6 +594,7 @@ async function resumeSession(
     exercises?: typeof EXERCISES_FIXTURE;
     swapError?: Error;
     cardio?: { id: string; [field: string]: unknown }[];
+    extras?: { id: string; exercise_id: string }[];
   } = {},
 ) {
   const live = {
@@ -601,6 +602,7 @@ async function resumeSession(
     logs: initial.logs ?? [],
     swaps: initial.swaps ?? [],
     cardio: initial.cardio ?? [],
+    extras: initial.extras ?? [],
   };
   sessionStorage.setItem('gymjam:active-session:w1:day1', 'sess1');
   mockApiFetch.mockImplementation((path: string, options?: RequestInit) => {
@@ -609,6 +611,24 @@ async function resumeSession(
       const entry = { id: `c${live.cardio.length + 1}`, ...JSON.parse(options.body as string) };
       live.cardio = [...live.cardio, entry];
       return Promise.resolve(entry);
+    }
+    if (path === '/sessions/sess1/extras' && options?.method === 'POST') {
+      const extra = { id: `x${live.extras.length + 1}`, ...JSON.parse(options.body as string) };
+      live.extras = [...live.extras, extra];
+      return Promise.resolve(extra);
+    }
+    const extraPath = path.match(/^\/sessions\/sess1\/extras\/(\w+)$/);
+    if (extraPath && options?.method === 'DELETE') {
+      live.extras = live.extras.filter((e) => e.id !== extraPath[1]);
+      return Promise.resolve(undefined);
+    }
+    if (path === '/sessions/sess1/logs' && options?.method === 'POST') {
+      const body = JSON.parse(options.body as string);
+      if (body.session_extra_exercise_id) {
+        const log = { id: `l${live.logs.length + 1}`, session_id: 'sess1', workout_exercise_id: null, ...body };
+        live.logs = [...live.logs, log];
+        return Promise.resolve(log);
+      }
     }
     const swap = path.match(/^\/sessions\/sess1\/exercises\/(\w+)\/swap$/);
     if (swap && options?.method === 'PUT') {
@@ -1128,5 +1148,119 @@ describe('How-to guide with a licensed photo', () => {
       'href',
       'https://creativecommons.org/licenses/by/2.0/deed.es',
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Extra exercises — catalog exercises done on top of the routine, this session only
+// ---------------------------------------------------------------------------
+
+function exerciseHeadings() {
+  return screen
+    .getAllByRole('region', { name: /^Ejercicio / })
+    .map((block) => within(block).getByRole('heading', { level: 3 }).textContent);
+}
+
+describe('Extra exercises', () => {
+  afterEach(() => sessionStorage.clear());
+
+  it('adds a catalog exercise from the "Añadir ejercicio" button after the routine exercises', async () => {
+    const user = await resumeSession();
+
+    await user.click(screen.getByRole('button', { name: 'Añadir ejercicio' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Añadir ejercicio' });
+    // The whole catalog, also the exercises already in the routine.
+    expect(within(sheet).getByRole('button', { name: /Press banca/ })).toBeInTheDocument();
+    await user.click(within(sheet).getByRole('button', { name: /Remo con barra/ }));
+
+    expect(mockApiFetch).toHaveBeenCalledWith('/sessions/sess1/extras', {
+      method: 'POST',
+      body: JSON.stringify({ exercise_id: 'e4' }),
+    });
+    await waitFor(() => expect(exerciseHeadings()).toEqual(['Press banca', 'Dominadas', 'Remo con barra']));
+    expect(screen.queryByRole('dialog', { name: 'Añadir ejercicio' })).not.toBeInTheDocument();
+  });
+
+  it('shows an extra with 3 sets of 10 reps, no swap and no main badge', async () => {
+    await resumeSession({ extras: [{ id: 'x1', exercise_id: 'e4' }] });
+
+    const extra = await screen.findByRole('region', { name: 'Ejercicio Remo con barra' });
+    expect(within(extra).getAllByRole('button', { name: /^Marcar serie \d como hecha$/ })).toHaveLength(3);
+    expect(within(extra).getByText(/3 series · 10 reps/)).toBeInTheDocument();
+    expect(within(extra).queryByRole('button', { name: /^Cambiar/ })).not.toBeInTheDocument();
+    expect(within(extra).queryByText('Principal')).not.toBeInTheDocument();
+    // Progress counts the extra's sets: 3 + 2 planned + 3 extra.
+    expect(screen.getByText('0/8 series')).toBeInTheDocument();
+  });
+
+  it('logs a set of an extra exercise against the extra, not a routine slot', async () => {
+    const user = await resumeSession({ extras: [{ id: 'x1', exercise_id: 'e4' }] });
+    const extra = await screen.findByRole('region', { name: 'Ejercicio Remo con barra' });
+
+    await user.click(within(extra).getByRole('button', { name: 'Marcar serie 1 como hecha' }));
+
+    expect(mockApiFetch).toHaveBeenCalledWith('/sessions/sess1/logs', {
+      method: 'POST',
+      body: JSON.stringify({ session_extra_exercise_id: 'x1', set_number: 1, reps_completed: 10, weight_kg: 0 }),
+    });
+    expect(await within(extra).findByRole('button', { name: 'Desmarcar serie 1' })).toBeInTheDocument();
+  });
+
+  it('keeps logging routine sets against their slot', async () => {
+    const user = await resumeSession({ extras: [{ id: 'x1', exercise_id: 'e4' }] });
+    const bench = screen.getByRole('region', { name: 'Ejercicio Press banca' });
+
+    await user.click(within(bench).getByRole('button', { name: 'Marcar serie 1 como hecha' }));
+
+    expect(mockApiFetch).toHaveBeenCalledWith('/sessions/sess1/logs', {
+      method: 'POST',
+      body: JSON.stringify({ workout_exercise_id: 'we1', set_number: 1, reps_completed: 10, weight_kg: 80 }),
+    });
+  });
+
+  it('shows the sets already logged for an extra when the session is resumed', async () => {
+    await resumeSession({
+      extras: [{ id: 'x1', exercise_id: 'e4' }],
+      logs: [
+        { id: 'l1', session_id: 'sess1', workout_exercise_id: null, session_extra_exercise_id: 'x1', set_number: 1, reps_completed: 8, weight_kg: 50 },
+      ],
+    });
+
+    const extra = await screen.findByRole('region', { name: 'Ejercicio Remo con barra' });
+    expect(within(extra).getByRole('button', { name: 'Desmarcar serie 1' })).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Ejercicio Press banca' })).queryByRole('button', { name: 'Desmarcar serie 1' })).not.toBeInTheDocument();
+  });
+
+  it('suggests an extra from the last sets of its exercise', async () => {
+    await resumeSession({ extras: [{ id: 'x1', exercise_id: 'e4' }], lastSets: [lastSet('e4', 1, 12, 45)] });
+
+    await waitFor(() => {
+      expect(mockApiFetch).toHaveBeenCalledWith('/exercises/last-sets?exercise_id=e1&exercise_id=e2&exercise_id=e4');
+    });
+    const extra = screen.getByRole('region', { name: 'Ejercicio Remo con barra' });
+    await waitFor(() => {
+      expect((within(within(extra).getByRole('group', { name: 'Repeticiones, serie 1' })).getByRole('textbox') as HTMLInputElement).value).toBe('12');
+    });
+  });
+
+  it('removes an extra added by mistake while it has no logged sets', async () => {
+    const user = await resumeSession({ extras: [{ id: 'x1', exercise_id: 'e4' }] });
+
+    await user.click(await screen.findByRole('button', { name: 'Quitar Remo con barra' }));
+
+    expect(mockApiFetch).toHaveBeenCalledWith('/sessions/sess1/extras/x1', { method: 'DELETE' });
+    await waitFor(() => expect(exerciseHeadings()).toEqual(['Press banca', 'Dominadas']));
+  });
+
+  it('offers no remove for an extra with logged sets', async () => {
+    await resumeSession({
+      extras: [{ id: 'x1', exercise_id: 'e4' }],
+      logs: [
+        { id: 'l1', session_id: 'sess1', workout_exercise_id: null, session_extra_exercise_id: 'x1', set_number: 1, reps_completed: 8, weight_kg: 50 },
+      ],
+    });
+
+    await screen.findByRole('region', { name: 'Ejercicio Remo con barra' });
+    expect(screen.queryByRole('button', { name: 'Quitar Remo con barra' })).not.toBeInTheDocument();
   });
 });

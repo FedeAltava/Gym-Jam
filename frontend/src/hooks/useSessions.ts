@@ -4,6 +4,7 @@ import type {
   WorkoutSessionResponse,
   ExerciseLogResponse,
   CardioEntryResponse,
+  SessionExtraExerciseResponse,
 } from '../types/api';
 import type { CardioValues } from '../lib/cardio';
 
@@ -47,7 +48,9 @@ export function useStartSession() {
 
 interface LogSetPayload {
   sessionId: string;
-  workoutExerciseId: string;
+  // Exactly one: a routine slot or an extra exercise of the session.
+  workoutExerciseId?: string;
+  sessionExtraExerciseId?: string;
   setNumber: number;
   repsCompleted: number;
   // null = bodyweight exercise (no external weight)
@@ -63,6 +66,7 @@ export function useLogSet() {
     mutationFn: ({
       sessionId,
       workoutExerciseId,
+      sessionExtraExerciseId,
       setNumber,
       repsCompleted,
       weightKg,
@@ -84,6 +88,7 @@ export function useLogSet() {
         method: 'POST',
         body: JSON.stringify({
           workout_exercise_id: workoutExerciseId,
+          session_extra_exercise_id: sessionExtraExerciseId,
           set_number: setNumber,
           reps_completed: repsCompleted,
           weight_kg: weightKg,
@@ -260,6 +265,44 @@ export function useUndoExerciseSwap() {
       ),
     onSuccess: (_data, ctx) => invalidateAfterSwap(qc, ctx),
   });
+}
+
+// ---------------------------------------------------------------------------
+// Extra exercises — catalog exercises done on top of the routine day
+// ---------------------------------------------------------------------------
+
+/** Add a catalog exercise to this in-progress session only; the routine is untouched. */
+export function useAddExtraExercise() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ sessionId, exerciseId }: SessionDayContext & { exerciseId: string }) =>
+      apiFetch<SessionExtraExerciseResponse>(`/sessions/${sessionId}/extras`, {
+        method: 'POST',
+        body: JSON.stringify({ exercise_id: exerciseId }),
+      }),
+    onSuccess: (_data, { workoutId, dayId }) => {
+      qc.invalidateQueries({ queryKey: ['sessions', workoutId, dayId] });
+    },
+  });
+}
+
+/** Remove an extra exercise that has no logged sets. */
+export function useRemoveExtraExercise() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ sessionId, extraId }: SessionDayContext & { extraId: string }) =>
+      apiFetch<void>(`/sessions/${sessionId}/extras/${extraId}`, { method: 'DELETE' }),
+    onSuccess: (_data, { workoutId, dayId }) => {
+      qc.invalidateQueries({ queryKey: ['sessions', workoutId, dayId] });
+    },
+  });
+}
+
+interface SessionDayContext {
+  sessionId: string;
+  // context for cache invalidation
+  workoutId: string;
+  dayId: string;
 }
 
 // ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeftRight, CheckCircle2, Info } from 'lucide-react';
+import { ArrowLeftRight, CheckCircle2, Info, Plus, X } from 'lucide-react';
 import { useWorkout } from '../hooks/useWorkouts';
 import { useExercises, useLastSets } from '../hooks/useExercises';
 import {
@@ -13,6 +13,8 @@ import {
   useDeleteSession,
   useSwapExercise,
   useUndoExerciseSwap,
+  useAddExtraExercise,
+  useRemoveExtraExercise,
 } from '../hooks/useSessions';
 import { Spinner } from '../components/Spinner';
 import { MainExerciseBadge } from '../components/MainExerciseBadge';
@@ -29,6 +31,7 @@ import type {
   ExerciseLogResponse,
   ExerciseSwapResponse,
   LastSetResponse,
+  SessionExtraExerciseResponse,
 } from '../types/api';
 
 // ---------------------------------------------------------------------------
@@ -39,6 +42,22 @@ function formatElapsed(seconds: number): string {
   const m = Math.floor(seconds / 60);
   const s = seconds % 60;
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+// An extra exercise has no plan: it shows the project's default for new exercises.
+const EXTRA_EXERCISE_SETS = 3;
+const EXTRA_EXERCISE_REPS = 10;
+
+/** An extra exercise of the session shown like a planned slot (its id is the extra's). */
+function extraSlot(extra: SessionExtraExerciseResponse): WorkoutExerciseResponse {
+  return {
+    id: extra.id,
+    exercise_id: extra.exercise_id,
+    order: 0,
+    sets: EXTRA_EXERCISE_SETS,
+    reps_per_set: EXTRA_EXERCISE_REPS,
+    weight_kg: null,
+  };
 }
 
 /** Catalog exercise actually done in a planned slot: its swap, else the plan. */
@@ -156,6 +175,8 @@ function NumericInput({
 interface SetRowProps {
   sessionId: string;
   exercise: WorkoutExerciseResponse;
+  // Sets of an extra exercise are logged against the extra, not a routine slot.
+  isExtra: boolean;
   setNumber: number;
   suggestedReps: number;
   suggestedWeight: number | null;
@@ -170,6 +191,7 @@ interface SetRowProps {
 function SetRow({
   sessionId,
   exercise,
+  isExtra,
   setNumber,
   suggestedReps,
   suggestedWeight,
@@ -268,7 +290,7 @@ function SetRow({
       logSet.mutate(
         {
           sessionId,
-          workoutExerciseId: exercise.id,
+          ...(isExtra ? { sessionExtraExerciseId: exercise.id } : { workoutExerciseId: exercise.id }),
           setNumber,
           repsCompleted: repsVal,
           weightKg,
@@ -445,6 +467,10 @@ interface ExerciseBlockProps {
   onSwapToTwin: () => void;
   // Opens the photos and steps of the exercise done here; null without a guide.
   onShowHowTo: (() => void) | null;
+  // An extra exercise of the session, not a routine slot.
+  isExtra: boolean;
+  // Removes an extra exercise added by mistake; null when it cannot be removed.
+  onRemove: (() => void) | null;
   errorMessage: string | null;
 }
 
@@ -493,6 +519,8 @@ function ExerciseBlock({
   twinLabel,
   onSwapToTwin,
   onShowHowTo,
+  isExtra,
+  onRemove,
   errorMessage,
 }: ExerciseBlockProps) {
   const logsBySet = new Map(logs.map((l) => [l.set_number, l]));
@@ -543,7 +571,7 @@ function ExerciseBlock({
           {errorMessage && <p className="text-xs text-danger" style={{ marginTop: '4px' }}>{errorMessage}</p>}
         </div>
       </div>
-      {(onShowHowTo || canSwap) && (
+      {(onShowHowTo || canSwap || onRemove) && (
         <div className="mb-3" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
           {onShowHowTo && (
             <button
@@ -574,6 +602,17 @@ function ExerciseBlock({
               )}
             </>
           )}
+          {onRemove && (
+            <button
+              type="button"
+              onClick={onRemove}
+              aria-label={`Quitar ${exerciseName}`}
+              style={swapButtonStyle}
+            >
+              <X size={14} />
+              Quitar
+            </button>
+          )}
         </div>
       )}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -584,6 +623,7 @@ function ExerciseBlock({
               key={setNum}
               sessionId={sessionId}
               exercise={exercise}
+              isExtra={isExtra}
               setNumber={setNum}
               suggestedReps={lastLog?.reps_completed ?? exercise.reps_per_set}
               suggestedWeight={lastLog?.weight_kg ?? planWeight}
@@ -635,6 +675,9 @@ export function WorkoutSessionPage() {
   const deleteSession = useDeleteSession();
   const swapExercise = useSwapExercise();
   const undoSwap = useUndoExerciseSwap();
+  const addExtra = useAddExtraExercise();
+  const removeExtra = useRemoveExtraExercise();
+  const [addingExtra, setAddingExtra] = useState(false);
   // Planned slot whose replacement is being picked.
   const [swapSlot, setSwapSlot] = useState<WorkoutExerciseResponse | null>(null);
   const [howTo, setHowTo] = useState<{ exerciseName: string; guide: ResolvedExerciseGuide } | null>(null);
@@ -699,10 +742,16 @@ export function WorkoutSessionPage() {
   }
 
   // Set suggestions: the latest logged sets of each exercise done this
-  // session, in any routine or day. A swap asks for the new exercise's sets.
+  // session, in any routine or day. A swap asks for the new exercise's sets,
+  // an extra exercise for its own.
   const plannedExercises = workout?.training_days.find((d) => d.id === dayId)?.exercises ?? [];
   const { data: lastSets } = useLastSets(
-    newSession ? plannedExercises.map((ex) => doneExerciseId(serverCopy?.swaps, ex)) : [],
+    newSession
+      ? [
+          ...plannedExercises.map((ex) => doneExerciseId(serverCopy?.swaps, ex)),
+          ...(serverCopy?.extras ?? []).map((extra) => extra.exercise_id),
+        ]
+      : [],
   );
   const lastSetsByExercise = new Map<string, Map<number, LastSetResponse>>();
   for (const set of lastSets ?? []) {
@@ -991,6 +1040,9 @@ export function WorkoutSessionPage() {
   // the local `session` snapshot is not refreshed after each mutation.
   const liveSession = (pastSessions ?? []).find((s) => s.id === session?.id);
   const loggedSlots = new Set((liveSession?.logs ?? []).map((l) => l.workout_exercise_id));
+  // Responses from before extra exercises existed carry no `extras`.
+  const extras = liveSession?.extras ?? [];
+  const loggedExtras = new Set((liveSession?.logs ?? []).map((l) => l.session_extra_exercise_id));
   function handleSwapSelect(exerciseId: string) {
     if (!session || !swapSlot) return;
     swapExercise.mutate(
@@ -1005,8 +1057,17 @@ export function WorkoutSessionPage() {
       ? 'Ya hay series registradas en este ejercicio. Bórralas para poder cambiarlo.'
       : 'No se pudo cambiar el ejercicio. Inténtalo de nuevo.';
 
-  // Progress bar stats — includes extra sets added during this session
-  const totalSets = sortedExercises.reduce((sum, ex) => sum + ex.sets + (extraSetsMap[ex.id] ?? 0), 0);
+  const removeExtraError =
+    !removeExtra.isError
+      ? null
+      : removeExtra.error instanceof ApiError && removeExtra.error.status === 409
+        ? 'Ya hay series registradas en este ejercicio. Bórralas para poder quitarlo.'
+        : 'No se pudo quitar el ejercicio. Inténtalo de nuevo.';
+
+  // Progress bar stats — includes extra sets and extra exercises added during this session
+  const totalSets =
+    sortedExercises.reduce((sum, ex) => sum + ex.sets + (extraSetsMap[ex.id] ?? 0), 0) +
+    extras.reduce((sum, extra) => sum + EXTRA_EXERCISE_SETS + (extraSetsMap[extra.id] ?? 0), 0);
   const progressPct = totalSets > 0 ? Math.min(100, (doneSets / totalSets) * 100) : 0;
 
   return (
@@ -1289,6 +1350,8 @@ export function WorkoutSessionPage() {
                     });
                   }}
                   onShowHowTo={guide ? () => setHowTo({ exerciseName, guide }) : null}
+                  isExtra={false}
+                  onRemove={null}
                   errorMessage={
                     undoSwap.isError && undoSwap.variables?.workoutExerciseId === exercise.id
                       ? 'No se pudo deshacer el cambio. Inténtalo de nuevo.'
@@ -1305,7 +1368,78 @@ export function WorkoutSessionPage() {
                 />
               );
             })}
+            {extras.map((extra) => {
+              const slot = extraSlot(extra);
+              const catalogExercise = exerciseById.get(extra.exercise_id);
+              const exerciseName = catalogExercise?.name ?? extra.exercise_id;
+              const guide = getExerciseGuide(extra.exercise_id);
+              const canRemove = session.status === 'in_progress' && !loggedExtras.has(extra.id);
+              return (
+                <ExerciseBlock
+                  key={extra.id}
+                  sessionId={session.id}
+                  exercise={slot}
+                  exerciseName={exerciseName}
+                  muscleGroup={catalogExercise?.muscle_group ?? ''}
+                  isBodyweight={catalogExercise?.is_bodyweight ?? false}
+                  logs={session.logs.filter((l) => l.session_extra_exercise_id === extra.id)}
+                  lastSets={lastSetsByExercise.get(extra.exercise_id) ?? new Map()}
+                  swappedFrom={null}
+                  canSwap={false}
+                  onSwap={() => {}}
+                  onUndoSwap={() => {}}
+                  isMain={false}
+                  twinLabel={null}
+                  onSwapToTwin={() => {}}
+                  onShowHowTo={guide ? () => setHowTo({ exerciseName, guide }) : null}
+                  isExtra
+                  onRemove={
+                    canRemove
+                      ? () => removeExtra.mutate({ sessionId: session.id, extraId: extra.id, workoutId, dayId })
+                      : null
+                  }
+                  errorMessage={
+                    removeExtra.isError && removeExtra.variables?.extraId === extra.id ? removeExtraError : null
+                  }
+                  workoutId={workoutId}
+                  dayId={dayId}
+                  sessionCompleted={session.status === 'completed'}
+                  onDoneSetsChange={handleDoneSetsChange}
+                  extraSets={extraSetsMap[extra.id] ?? 0}
+                  onAddExtraSet={() => handleAddExtraSet(extra.id)}
+                />
+              );
+            })}
           </div>
+
+          {session.status === 'in_progress' && (
+            <button
+              type="button"
+              onClick={() => {
+                addExtra.reset();
+                setAddingExtra(true);
+              }}
+              style={{
+                width: '100%',
+                height: '46px',
+                marginBottom: '16px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '6px',
+                borderRadius: '16px',
+                background: 'rgba(43,229,129,0.10)',
+                border: '1px dashed rgba(43,229,129,0.45)',
+                color: '#2BE581',
+                fontSize: '14px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              <Plus size={16} />
+              Añadir ejercicio
+            </button>
+          )}
 
           {/* Fixtures/responses from before cardio existed carry no `cardio`. */}
           <SessionCardioSection sessionId={session.id} entries={liveSession?.cardio ?? []} />
@@ -1356,6 +1490,27 @@ export function WorkoutSessionPage() {
                 // resurface under the exercise once the sheet is closed.
                 swapExercise.reset();
                 setSwapSlot(null);
+              }}
+            />
+          )}
+
+          {addingExtra && (
+            <ExerciseSwapSheet
+              title="Añadir ejercicio"
+              current={undefined}
+              currentName=""
+              catalog={exercises ?? []}
+              isPending={addExtra.isPending}
+              errorMessage={addExtra.isError ? 'No se pudo añadir el ejercicio. Inténtalo de nuevo.' : null}
+              onSelect={(exerciseId) =>
+                addExtra.mutate(
+                  { sessionId: session.id, exerciseId, workoutId, dayId },
+                  { onSuccess: () => setAddingExtra(false) },
+                )
+              }
+              onClose={() => {
+                addExtra.reset();
+                setAddingExtra(false);
               }}
             />
           )}

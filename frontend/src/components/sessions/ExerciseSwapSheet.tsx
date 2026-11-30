@@ -12,6 +12,8 @@ interface ExerciseSwapSheetProps {
   errorMessage: string | null;
   onSelect: (exerciseId: string) => void;
   onClose: () => void;
+  // Defaults to swapping the current exercise; adding an extra one reuses the picker.
+  title?: string;
 }
 
 /** Pick the catalog exercise to do instead of the current one, this session only. */
@@ -23,6 +25,7 @@ export function ExerciseSwapSheet({
   errorMessage,
   onSelect,
   onClose,
+  title = `Cambiar ${currentName}`,
 }: ExerciseSwapSheetProps) {
   // Same muscle group first: the usual swap is a similar exercise.
   const [muscleGroup, setMuscleGroup] = useState<string | null>(current?.muscle_group ?? null);
@@ -62,7 +65,7 @@ export function ExerciseSwapSheet({
       className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-black/60"
       role="dialog"
       aria-modal="true"
-      aria-label={`Cambiar ${currentName}`}
+      aria-label={title}
       onClick={onClose}
     >
       <div
@@ -78,7 +81,7 @@ export function ExerciseSwapSheet({
         <div className="flex items-center justify-between px-4 pt-4 pb-2 shrink-0">
           <div className="min-w-0">
             <h2 className="text-base font-bold text-text truncate" style={{ margin: 0 }}>
-              Cambiar {currentName}
+              {title}
             </h2>
             <p className="text-xs text-muted">Solo para esta sesión</p>
           </div>

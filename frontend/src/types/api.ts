@@ -37,7 +37,9 @@ export interface TrainingDayResponse {
 export interface ExerciseLogResponse {
   id: string;
   session_id: string;
-  workout_exercise_id: string;
+  // Exactly one is set: a routine slot or an extra exercise of the session.
+  workout_exercise_id: string | null;
+  session_extra_exercise_id: string | null;
   set_number: number;
   reps_completed: number;
   weight_kg: number | null;
@@ -54,6 +56,12 @@ export interface LastSetResponse {
 // A planned exercise replaced by another catalog exercise for one session only.
 export interface ExerciseSwapResponse {
   workout_exercise_id: string;
+  exercise_id: string;
+}
+
+// A catalog exercise done on top of the routine day, this session only.
+export interface SessionExtraExerciseResponse {
+  id: string;
   exercise_id: string;
 }
 
@@ -78,6 +86,8 @@ export interface WorkoutSessionResponse {
   swaps: ExerciseSwapResponse[];
   // In the order it was added.
   cardio: CardioEntryResponse[];
+  // In the order they were added.
+  extras: SessionExtraExerciseResponse[];
 }
 
 export interface WorkoutResponse {
@@ -160,7 +170,8 @@ export interface UserStats {
 
 export interface SessionHistoryLogResponse {
   id: string;
-  workout_exercise_id: string;
+  // Null for a set of an extra exercise of the session.
+  workout_exercise_id: string | null;
   // Catalog exercise actually done for this set (a swap replaces the plan's).
   exercise_id: string;
   exercise_name: string;
