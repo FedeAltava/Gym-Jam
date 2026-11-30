@@ -13,9 +13,12 @@ from backend.src.domain.estimated_one_rep_max import beats_record, estimated_one
 from backend.src.domain.repositories.personal_record_repository import (
     PersonalRecordRepository,
 )
+from backend.src.infrastructure.persistence.done_exercise import (
+    done_exercise_id as done_exercise_id_column,
+    join_done_exercise,
+)
 from backend.src.infrastructure.persistence.models import (
     PersonalRecordModel,
-    SessionExerciseSwapModel,
     WorkoutExerciseModel,
     WorkoutLogModel,
     WorkoutSessionModel,
@@ -51,26 +54,17 @@ class SqlAlchemyPersonalRecordRepository(PersonalRecordRepository):
         if not exercise_ids:
             return {}
         # One batch query over the user's full completed-log history (ADR 5):
-        # logs → plan rows (catalog id) → sessions (owner + completed filter).
-        # A session swap replaces the plan row's catalog id for that session.
-        done_exercise_id = func.coalesce(
-            SessionExerciseSwapModel.exercise_id, WorkoutExerciseModel.exercise_id
-        )
+        # logs → catalog id (plan row, swap or extra) → sessions (owner +
+        # completed filter).
+        done_exercise_id = done_exercise_id_column()
         # Epley in SQL — same formula as domain `estimated_one_rep_max`.
         estimate = WorkoutLogModel.weight_kg * (1.0 + WorkoutLogModel.reps_completed / 30.0)
         stmt = (
-            select(
-                done_exercise_id.label("exercise_id"),
-                func.max(estimate).label("best_estimate"),
-            )
-            .join(
-                WorkoutExerciseModel,
-                WorkoutLogModel.workout_exercise_id == WorkoutExerciseModel.id,
-            )
-            .outerjoin(
-                SessionExerciseSwapModel,
-                (SessionExerciseSwapModel.session_id == WorkoutLogModel.session_id)
-                & (SessionExerciseSwapModel.workout_exercise_id == WorkoutLogModel.workout_exercise_id),
+            join_done_exercise(
+                select(
+                    done_exercise_id.label("exercise_id"),
+                    func.max(estimate).label("best_estimate"),
+                ).select_from(WorkoutLogModel)
             )
             .join(
                 WorkoutSessionModel,

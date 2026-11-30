@@ -139,6 +139,26 @@ class CardioEntryNotFoundError(ApplicationError):
 
 
 @dataclass
+class ExtraExerciseNotFoundError(ApplicationError):
+    extra_id: str
+
+    def __init__(self, extra_id: str) -> None:
+        object.__setattr__(self, "extra_id", extra_id)
+        super().__init__(f"Extra exercise '{extra_id}' not found.")
+
+
+@dataclass
+class ExtraExerciseHasLoggedSetsError(ApplicationError):
+    extra_id: str
+
+    def __init__(self, extra_id: str) -> None:
+        object.__setattr__(self, "extra_id", extra_id)
+        super().__init__(
+            f"Extra exercise '{extra_id}' already has logged sets in this session; delete them before removing it."
+        )
+
+
+@dataclass
 class SessionAlreadyCompletedError(ApplicationError):
     session_id: str
 

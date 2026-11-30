@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.src.application.commands import (
     AddCardioEntryCommand,
+    AddSessionExtraExerciseCommand,
     CompleteWorkoutSessionCommand,
     DeleteCardioEntryCommand,
     DeleteExerciseLogCommand,
@@ -18,6 +19,7 @@ from backend.src.application.commands import (
     GetSessionHistoryQuery,
     GetSessionsForDayCommand,
     LogExerciseSetCommand,
+    RemoveSessionExtraExerciseCommand,
     StartWorkoutSessionCommand,
     SwapSessionExerciseCommand,
     UpdateExerciseLogCommand,
@@ -30,6 +32,10 @@ from backend.src.application.use_cases.get_sessions_for_day import GetSessionsFo
 from backend.src.application.use_cases.get_workout_session import GetWorkoutSessionUseCase
 from backend.src.application.use_cases.log_exercise_set import LogExerciseSetUseCase
 from backend.src.application.use_cases.session_cardio import AddCardioEntryUseCase, DeleteCardioEntryUseCase
+from backend.src.application.use_cases.session_extra_exercises import (
+    AddSessionExtraExerciseUseCase,
+    RemoveSessionExtraExerciseUseCase,
+)
 from backend.src.application.use_cases.start_workout_session import StartWorkoutSessionUseCase
 from backend.src.application.use_cases.swap_session_exercise import SwapSessionExerciseUseCase
 from backend.src.application.use_cases.update_exercise_log import UpdateExerciseLogUseCase
@@ -37,6 +43,7 @@ from backend.src.infrastructure.database import get_session
 from backend.src.presentation.dependencies import (
     complete_idle_sessions,
     get_add_cardio_entry_uc,
+    get_add_extra_exercise_uc,
     get_complete_session_uc,
     get_current_user_id,
     get_delete_cardio_entry_uc,
@@ -44,6 +51,7 @@ from backend.src.presentation.dependencies import (
     get_delete_session_uc,
     get_get_sessions_for_day_uc,
     get_log_exercise_set_uc,
+    get_remove_extra_exercise_uc,
     get_get_workout_session_uc,
     get_session_history_uc,
     get_start_session_uc,
@@ -52,10 +60,12 @@ from backend.src.presentation.dependencies import (
 )
 from backend.src.presentation.schemas.session_schemas import (
     AddCardioRequest,
+    AddExtraExerciseRequest,
     CardioEntryResponse,
     ExerciseLogResponse,
     LogSetRequest,
     PaginatedSessionHistoryResponse,
+    SessionExtraExerciseResponse,
     SessionHistoryItemResponse,
     SwapExerciseRequest,
     UpdateLogRequest,
@@ -184,6 +194,7 @@ async def log_exercise_set(
         user_id=user_id,
         session_id=session_id,
         workout_exercise_id=body.workout_exercise_id,
+        session_extra_exercise_id=body.session_extra_exercise_id,
         set_number=body.set_number,
         reps_completed=body.reps_completed,
         weight_kg=body.weight_kg,
@@ -350,6 +361,46 @@ async def delete_cardio_entry(
     session: AsyncSession = Depends(get_session),
 ) -> None:
     cmd = DeleteCardioEntryCommand(user_id=user_id, session_id=session_id, entry_id=entry_id)
+    result = await uc.execute(cmd)
+    if isinstance(result, Failure):
+        raise result.failure()
+    await session.commit()
+
+
+@router.post(
+    "/sessions/{session_id}/extras",
+    status_code=201,
+    response_model=SessionExtraExerciseResponse,
+)
+async def add_session_extra_exercise(
+    session_id: str,
+    body: AddExtraExerciseRequest,
+    uc: AddSessionExtraExerciseUseCase = Depends(get_add_extra_exercise_uc),
+    user_id: str = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_session),
+) -> SessionExtraExerciseResponse:
+    """Add a catalog exercise to this in-progress session only; the routine is untouched."""
+    cmd = AddSessionExtraExerciseCommand(user_id=user_id, session_id=session_id, exercise_id=body.exercise_id)
+    result = await uc.execute(cmd)
+    if isinstance(result, Failure):
+        raise result.failure()
+    await session.commit()
+    return SessionExtraExerciseResponse.from_dto(result.unwrap())
+
+
+@router.delete(
+    "/sessions/{session_id}/extras/{extra_id}",
+    status_code=204,
+)
+async def remove_session_extra_exercise(
+    session_id: str,
+    extra_id: str,
+    uc: RemoveSessionExtraExerciseUseCase = Depends(get_remove_extra_exercise_uc),
+    user_id: str = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_session),
+) -> None:
+    """Remove an extra exercise without logged sets from an in-progress session."""
+    cmd = RemoveSessionExtraExerciseCommand(user_id=user_id, session_id=session_id, extra_id=extra_id)
     result = await uc.execute(cmd)
     if isinstance(result, Failure):
         raise result.failure()

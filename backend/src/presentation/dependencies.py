@@ -54,6 +54,10 @@ from backend.src.application.use_cases.set_workout_active import SetWorkoutActiv
 from backend.src.application.use_cases.start_workout_session import StartWorkoutSessionUseCase
 from backend.src.application.use_cases.log_exercise_set import LogExerciseSetUseCase
 from backend.src.application.use_cases.session_cardio import AddCardioEntryUseCase, DeleteCardioEntryUseCase
+from backend.src.application.use_cases.session_extra_exercises import (
+    AddSessionExtraExerciseUseCase,
+    RemoveSessionExtraExerciseUseCase,
+)
 from backend.src.application.use_cases.swap_session_exercise import SwapSessionExerciseUseCase
 from backend.src.application.use_cases.update_exercise_log import UpdateExerciseLogUseCase
 from backend.src.application.use_cases.complete_idle_sessions import CompleteIdleSessionsUseCase
@@ -293,6 +297,19 @@ def get_delete_cardio_entry_uc(
     session_repo: SessionRepository = Depends(get_session_repository),
 ) -> DeleteCardioEntryUseCase:
     return DeleteCardioEntryUseCase(session_repo)
+
+
+def get_add_extra_exercise_uc(
+    session_repo: SessionRepository = Depends(get_session_repository),
+    exercise_repo: SqlAlchemyExerciseRepository = Depends(get_exercise_repository),
+) -> AddSessionExtraExerciseUseCase:
+    return AddSessionExtraExerciseUseCase(session_repo, exercise_repo)
+
+
+def get_remove_extra_exercise_uc(
+    session_repo: SessionRepository = Depends(get_session_repository),
+) -> RemoveSessionExtraExerciseUseCase:
+    return RemoveSessionExtraExerciseUseCase(session_repo)
 
 
 def get_personal_record_repository(

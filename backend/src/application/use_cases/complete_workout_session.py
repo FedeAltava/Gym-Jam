@@ -88,16 +88,21 @@ class CompleteWorkoutSessionUseCase:
             return
 
         # Logs reference plan rows; records are keyed by catalog exercise.
-        # A swapped slot counts for the exercise actually done this session.
-        workout_exercise_ids = list({str(log.workout_exercise_id.value) for log in weighted_logs})
+        # A swapped slot counts for the exercise actually done this session,
+        # and an extra exercise of the session carries its own catalog id.
+        workout_exercise_ids = list(
+            {str(log.workout_exercise_id.value) for log in weighted_logs if log.workout_exercise_id is not None}
+        )
         catalog_ids = await self._pr_repo.get_catalog_exercise_ids(workout_exercise_ids)
         catalog_ids.update({str(we_id.value): exercise_id for we_id, exercise_id in session.swaps.items()})
+        catalog_ids.update({str(extra.id.value): extra.exercise_id for extra in session.extras})
 
         # Reduce to the best set per catalog exercise in this session, by
         # estimated one-rep max (the first set wins a tie within the session).
         best_per_exercise: dict[str, ExerciseLog] = {}
         for log in weighted_logs:
-            exercise_id = catalog_ids.get(str(log.workout_exercise_id.value))
+            exercise_ref = log.workout_exercise_id or log.session_extra_exercise_id
+            exercise_id = catalog_ids.get(str(exercise_ref.value)) if exercise_ref is not None else None
             if exercise_id is None:
                 continue
             current = best_per_exercise.get(exercise_id)

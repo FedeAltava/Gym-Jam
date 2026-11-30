@@ -22,7 +22,7 @@ class LastSetSnapshot:
 @dataclass(frozen=True)
 class SessionLogSnapshot:
     id: str
-    workout_exercise_id: str
+    workout_exercise_id: str | None  # None for an extra exercise
     # Catalog exercise actually done for this set (a swap replaces the plan's).
     exercise_id: str
     exercise_name: str

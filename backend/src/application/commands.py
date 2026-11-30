@@ -88,10 +88,12 @@ class StartWorkoutSessionCommand:
 class LogExerciseSetCommand:
     user_id: str
     session_id: str
-    workout_exercise_id: str
+    # Exactly one of a planned routine slot or an extra of this session.
+    workout_exercise_id: str | None
     set_number: int
     reps_completed: int
     weight_kg: float | None
+    session_extra_exercise_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -138,6 +140,21 @@ class DeleteCardioEntryCommand:
     user_id: str
     session_id: str
     entry_id: str
+
+
+@dataclass(frozen=True)
+class AddSessionExtraExerciseCommand:
+    user_id: str
+    session_id: str
+    # Catalog exercise done on top of the routine day, this session only.
+    exercise_id: str
+
+
+@dataclass(frozen=True)
+class RemoveSessionExtraExerciseCommand:
+    user_id: str
+    session_id: str
+    extra_id: str
 
 
 @dataclass(frozen=True)

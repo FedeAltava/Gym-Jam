@@ -1,6 +1,6 @@
 from __future__ import annotations
 from datetime import date, datetime, UTC
-from sqlalchemy import String, Boolean, Integer, Float, ForeignKey, Text, UniqueConstraint, Index, Date, DateTime, func, text
+from sqlalchemy import String, Boolean, Integer, Float, ForeignKey, Text, UniqueConstraint, CheckConstraint, Index, Date, DateTime, func, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -143,18 +143,37 @@ class WorkoutSessionModel(Base):
         lazy="selectin",
         order_by="SessionCardioEntryModel.created_at",
     )
+    extras: Mapped[list["SessionExtraExerciseModel"]] = relationship(
+        "SessionExtraExerciseModel",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+        order_by="SessionExtraExerciseModel.created_at",
+    )
 
 
 class WorkoutLogModel(Base):
     __tablename__ = "workout_logs"
     __table_args__ = (
         UniqueConstraint("session_id", "workout_exercise_id", "set_number"),
+        # Kept in sync with migration 028: a set belongs to exactly one of a
+        # planned routine slot or an extra exercise of its session.
+        UniqueConstraint(
+            "session_id", "session_extra_exercise_id", "set_number",
+            name="uq_workout_logs_session_extra_set",
+        ),
+        CheckConstraint(
+            "(workout_exercise_id IS NULL) <> (session_extra_exercise_id IS NULL)",
+            name="ck_workout_logs_one_exercise_ref",
+        ),
         Index("ix_workout_logs_session_id", "session_id"),
         Index("ix_workout_logs_workout_exercise_id", "workout_exercise_id"),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     session_id: Mapped[str] = mapped_column(String(36), ForeignKey("workout_sessions.id", ondelete="CASCADE"), nullable=False)
-    workout_exercise_id: Mapped[str] = mapped_column(String(36), ForeignKey("workout_exercises.id", ondelete="CASCADE"), nullable=False)
+    workout_exercise_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("workout_exercises.id", ondelete="CASCADE"), nullable=True)
+    session_extra_exercise_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("session_extra_exercises.id", ondelete="CASCADE"), nullable=True
+    )
     set_number: Mapped[int] = mapped_column(Integer, nullable=False)
     reps_completed: Mapped[int] = mapped_column(Integer, nullable=False)
     weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -193,6 +212,23 @@ class SessionCardioEntryModel(Base):
     speed_kmh: Mapped[float | None] = mapped_column(Float, nullable=True)
     incline_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
     calories: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class SessionExtraExerciseModel(Base):
+    # A catalog exercise done on top of the routine day in one session only;
+    # the routine is untouched. Kept in sync with migration 028.
+    __tablename__ = "session_extra_exercises"
+    __table_args__ = (
+        Index("ix_session_extra_exercises_session_id", "session_id"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    session_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("workout_sessions.id", ondelete="CASCADE"), nullable=False
+    )
+    # Soft reference to the catalog, like workout_exercises.exercise_id;
+    # existence is checked in AddSessionExtraExerciseUseCase.
+    exercise_id: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 

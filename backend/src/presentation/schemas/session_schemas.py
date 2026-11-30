@@ -1,13 +1,14 @@
 """Session request/response schemas."""
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from backend.src.application.dtos import (
     CardioEntryDTO,
     ExerciseLogDTO,
     ExerciseSwapDTO,
     PaginatedSessionHistoryDTO,
+    SessionExtraExerciseDTO,
     SessionHistoryItemDTO,
     SessionHistoryLogDTO,
     SessionRecordDTO,
@@ -19,15 +20,28 @@ from backend.src.application.dtos import (
 
 
 class LogSetRequest(BaseModel):
-    workout_exercise_id: str
+    # Exactly one: a planned routine slot or an extra exercise of the session.
+    workout_exercise_id: str | None = None
+    session_extra_exercise_id: str | None = None
     set_number: int = Field(ge=1)
     reps_completed: int = Field(ge=1)
     # Optional: bodyweight exercises log sets without external weight.
     weight_kg: float | None = Field(default=None, ge=0.0)
 
+    @model_validator(mode="after")
+    def _one_exercise_reference(self) -> "LogSetRequest":
+        if (self.workout_exercise_id is None) == (self.session_extra_exercise_id is None):
+            raise ValueError("Send exactly one of workout_exercise_id or session_extra_exercise_id.")
+        return self
+
 
 class SwapExerciseRequest(BaseModel):
     # Catalog exercise done instead of the planned one, this session only.
+    exercise_id: str = Field(min_length=1)
+
+
+class AddExtraExerciseRequest(BaseModel):
+    # Catalog exercise done on top of the routine day, this session only.
     exercise_id: str = Field(min_length=1)
 
 
@@ -55,7 +69,9 @@ class UpdateLogRequest(BaseModel):
 class ExerciseLogResponse(BaseModel):
     id: str
     session_id: str
-    workout_exercise_id: str
+    # Exactly one is set: a planned routine slot or an extra of the session.
+    workout_exercise_id: str | None
+    session_extra_exercise_id: str | None
     set_number: int
     reps_completed: int
     weight_kg: float | None
@@ -66,6 +82,7 @@ class ExerciseLogResponse(BaseModel):
             id=dto.id,
             session_id=dto.session_id,
             workout_exercise_id=dto.workout_exercise_id,
+            session_extra_exercise_id=dto.session_extra_exercise_id,
             set_number=dto.set_number,
             reps_completed=dto.reps_completed,
             weight_kg=dto.weight_kg,
@@ -79,6 +96,15 @@ class ExerciseSwapResponse(BaseModel):
     @classmethod
     def from_dto(cls, dto: ExerciseSwapDTO) -> "ExerciseSwapResponse":
         return cls(workout_exercise_id=dto.workout_exercise_id, exercise_id=dto.exercise_id)
+
+
+class SessionExtraExerciseResponse(BaseModel):
+    id: str
+    exercise_id: str
+
+    @classmethod
+    def from_dto(cls, dto: SessionExtraExerciseDTO) -> "SessionExtraExerciseResponse":
+        return cls(id=dto.id, exercise_id=dto.exercise_id)
 
 
 class CardioEntryResponse(BaseModel):
@@ -116,6 +142,8 @@ class WorkoutSessionResponse(BaseModel):
     swaps: list[ExerciseSwapResponse]
     # Treadmill cardio recorded in this session, in the order it was added.
     cardio: list[CardioEntryResponse]
+    # Exercises done on top of the routine day, in the order they were added.
+    extras: list[SessionExtraExerciseResponse]
 
     @classmethod
     def from_dto(cls, dto: WorkoutSessionDTO) -> "WorkoutSessionResponse":
@@ -131,12 +159,14 @@ class WorkoutSessionResponse(BaseModel):
             logs=[ExerciseLogResponse.from_dto(log) for log in dto.logs],
             swaps=[ExerciseSwapResponse.from_dto(swap) for swap in dto.swaps],
             cardio=[CardioEntryResponse.from_dto(entry) for entry in dto.cardio],
+            extras=[SessionExtraExerciseResponse.from_dto(extra) for extra in dto.extras],
         )
 
 
 class SessionHistoryLogResponse(BaseModel):
     id: str
-    workout_exercise_id: str
+    # Null for a set of an extra exercise of the session.
+    workout_exercise_id: str | None
     # Catalog exercise actually done for this set (a swap replaces the plan's).
     exercise_id: str
     exercise_name: str

@@ -61,3 +61,15 @@ class CardioEntryNotFound(SessionError):
     def __init__(self, entry_id: str) -> None:
         super().__init__(f"Cardio entry '{entry_id}' not found in session.")
         self.entry_id = entry_id
+
+
+class InvalidSetNumber(SessionError):
+    def __init__(self, set_number: int) -> None:
+        super().__init__(f"Set number must be at least 1, got {set_number}.")
+        self.set_number = set_number
+
+
+class ExtraExerciseNotFound(SessionError):
+    def __init__(self, extra_id: str) -> None:
+        super().__init__(f"Extra exercise '{extra_id}' not found in session.")
+        self.extra_id = extra_id

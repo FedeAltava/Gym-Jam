@@ -9,6 +9,7 @@ from backend.src.domain.entities.cardio_entry import CardioEntry
 from backend.src.domain.entities.diet_plan import DietPlan
 from backend.src.domain.entities.exercise import Exercise
 from backend.src.domain.entities.exercise_log import ExerciseLog
+from backend.src.domain.entities.session_extra_exercise import SessionExtraExercise
 from backend.src.domain.entities.training_day import TrainingDay
 from backend.src.domain.entities.workout_exercise import WorkoutExercise
 from backend.src.domain.entities.workout_session import WorkoutSession
@@ -123,20 +124,29 @@ class WorkoutWithDaysDTO:
 class ExerciseLogDTO:
     id: str
     session_id: str
-    workout_exercise_id: str
+    # Exactly one is set: a planned routine slot or an extra of the session.
+    workout_exercise_id: str | None
     set_number: int
     reps_completed: int
     weight_kg: float | None
+    session_extra_exercise_id: str | None = None
 
     @classmethod
     def from_entity(cls, log: ExerciseLog) -> "ExerciseLogDTO":
         return cls(
             id=str(log.id.value),
             session_id=str(log.session_id.value),
-            workout_exercise_id=str(log.workout_exercise_id.value),
+            workout_exercise_id=(
+                str(log.workout_exercise_id.value) if log.workout_exercise_id is not None else None
+            ),
             set_number=log.set_number,
             reps_completed=log.reps_completed,
             weight_kg=log.weight_kg,
+            session_extra_exercise_id=(
+                str(log.session_extra_exercise_id.value)
+                if log.session_extra_exercise_id is not None
+                else None
+            ),
         )
 
 
@@ -152,6 +162,18 @@ class LastSetDTO:
 class ExerciseSwapDTO:
     workout_exercise_id: str
     exercise_id: str
+
+
+@dataclass(frozen=True)
+class SessionExtraExerciseDTO:
+    """A catalog exercise done on top of the routine day, this session only."""
+
+    id: str
+    exercise_id: str
+
+    @classmethod
+    def from_entity(cls, extra: SessionExtraExercise) -> "SessionExtraExerciseDTO":
+        return cls(id=str(extra.id.value), exercise_id=extra.exercise_id)
 
 
 @dataclass(frozen=True)
@@ -180,7 +202,8 @@ class CardioEntryDTO:
 @dataclass(frozen=True)
 class SessionHistoryLogDTO:
     id: str
-    workout_exercise_id: str
+    # None for a set of an extra exercise of the session.
+    workout_exercise_id: str | None
     # Catalog exercise actually done for this set (a swap replaces the plan's).
     exercise_id: str
     exercise_name: str
@@ -254,6 +277,8 @@ class WorkoutSessionDTO:
     swaps: tuple[ExerciseSwapDTO, ...] = ()
     # Treadmill cardio recorded in this session, in the order it was added.
     cardio: tuple[CardioEntryDTO, ...] = ()
+    # Exercises done on top of the routine day, in the order they were added.
+    extras: tuple[SessionExtraExerciseDTO, ...] = ()
 
     @classmethod
     def from_aggregate(cls, session: WorkoutSession) -> "WorkoutSessionDTO":
@@ -277,6 +302,7 @@ class WorkoutSessionDTO:
                 for we_id, exercise_id in session.swaps.items()
             ),
             cardio=tuple(CardioEntryDTO.from_entity(entry) for entry in session.cardio),
+            extras=tuple(SessionExtraExerciseDTO.from_entity(extra) for extra in session.extras),
         )
 
 

@@ -2,6 +2,10 @@
 from backend.src.domain.value_objects.cardio_entry_id import CardioEntryId, CardioEntryIdError
 from backend.src.domain.value_objects.day_of_week import DayOfWeek
 from backend.src.domain.value_objects.exercise_log_id import ExerciseLogId, ExerciseLogIdError
+from backend.src.domain.value_objects.session_extra_exercise_id import (
+    SessionExtraExerciseId,
+    SessionExtraExerciseIdError,
+)
 from backend.src.domain.value_objects.workout_exercise_id import (
     WorkoutExerciseId,
     WorkoutExerciseIdError,
@@ -17,6 +21,8 @@ __all__ = [
     "DayOfWeek",
     "ExerciseLogId",
     "ExerciseLogIdError",
+    "SessionExtraExerciseId",
+    "SessionExtraExerciseIdError",
     "TrainingDayId",
     "TrainingDayIdError",
     "WorkoutExerciseId",

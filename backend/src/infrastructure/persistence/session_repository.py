@@ -18,14 +18,16 @@ from backend.src.domain.read_models import (
 from backend.src.domain.repositories.session_repository import SessionRepository
 from backend.src.domain.value_objects import TrainingDayId, WorkoutId
 from backend.src.domain.value_objects.workout_session_id import WorkoutSessionId
+from backend.src.infrastructure.persistence.done_exercise import (
+    done_exercise_id as done_exercise_id_column,
+    join_done_exercise,
+)
 from backend.src.infrastructure.persistence.mappers import WorkoutSessionMapper
 from backend.src.infrastructure.persistence.models import (
     ExerciseModel,
     PersonalRecordModel,
     SessionCardioEntryModel,
-    SessionExerciseSwapModel,
     TrainingDayModel,
-    WorkoutExerciseModel,
     WorkoutLogModel,
     WorkoutModel,
     WorkoutSessionModel,
@@ -184,28 +186,21 @@ class SqlAlchemySessionRepository(SessionRepository):
     ) -> list[LastSetSnapshot]:
         if not exercise_ids:
             return []
-        # A session swap replaces the plan row's catalog id for that session.
-        done_exercise_id = func.coalesce(
-            SessionExerciseSwapModel.exercise_id, WorkoutExerciseModel.exercise_id
-        )
+        done_exercise_id = done_exercise_id_column()
         ranked = (
-            select(
-                done_exercise_id.label("exercise_id"),
-                WorkoutLogModel.set_number,
-                WorkoutLogModel.reps_completed,
-                WorkoutLogModel.weight_kg,
-                func.row_number()
-                .over(
-                    partition_by=(done_exercise_id, WorkoutLogModel.set_number),
-                    order_by=(WorkoutSessionModel.started_at.desc(), WorkoutLogModel.created_at.desc()),
-                )
-                .label("rank"),
-            )
-            .join(WorkoutExerciseModel, WorkoutLogModel.workout_exercise_id == WorkoutExerciseModel.id)
-            .outerjoin(
-                SessionExerciseSwapModel,
-                (SessionExerciseSwapModel.session_id == WorkoutLogModel.session_id)
-                & (SessionExerciseSwapModel.workout_exercise_id == WorkoutLogModel.workout_exercise_id),
+            join_done_exercise(
+                select(
+                    done_exercise_id.label("exercise_id"),
+                    WorkoutLogModel.set_number,
+                    WorkoutLogModel.reps_completed,
+                    WorkoutLogModel.weight_kg,
+                    func.row_number()
+                    .over(
+                        partition_by=(done_exercise_id, WorkoutLogModel.set_number),
+                        order_by=(WorkoutSessionModel.started_at.desc(), WorkoutLogModel.created_at.desc()),
+                    )
+                    .label("rank"),
+                ).select_from(WorkoutLogModel)
             )
             .join(WorkoutSessionModel, WorkoutLogModel.session_id == WorkoutSessionModel.id)
             .where(
@@ -354,35 +349,27 @@ class SqlAlchemySessionRepository(SessionRepository):
         # one IN query. Outer join to the catalog: workout_exercises.exercise_id
         # is a soft reference (see models.py) — legacy rows can hold free-text
         # ids with no catalog row, and those logs must not be dropped.
-        # A session swap replaces the planned exercise for that session only.
+        # A session swap replaces the planned exercise for that session only;
+        # an extra exercise of the session carries its own catalog id.
         session_ids = [row.id for row in rows]
         logs_by_session: dict[str, list[SessionLogSnapshot]] = {
             sid: [] for sid in session_ids
         }
         if session_ids:
-            done_exercise_id = func.coalesce(
-                SessionExerciseSwapModel.exercise_id, WorkoutExerciseModel.exercise_id
-            )
+            done_exercise_id = done_exercise_id_column()
             logs_stmt = (
-                select(
-                    WorkoutLogModel.id,
-                    WorkoutLogModel.session_id,
-                    WorkoutLogModel.workout_exercise_id,
-                    WorkoutLogModel.set_number,
-                    WorkoutLogModel.reps_completed,
-                    WorkoutLogModel.weight_kg,
-                    done_exercise_id.label("exercise_id"),
-                    ExerciseModel.name.label("exercise_name"),
-                    ExerciseModel.muscle_group.label("muscle_group"),
-                )
-                .join(
-                    WorkoutExerciseModel,
-                    WorkoutLogModel.workout_exercise_id == WorkoutExerciseModel.id,
-                )
-                .outerjoin(
-                    SessionExerciseSwapModel,
-                    (SessionExerciseSwapModel.session_id == WorkoutLogModel.session_id)
-                    & (SessionExerciseSwapModel.workout_exercise_id == WorkoutLogModel.workout_exercise_id),
+                join_done_exercise(
+                    select(
+                        WorkoutLogModel.id,
+                        WorkoutLogModel.session_id,
+                        WorkoutLogModel.workout_exercise_id,
+                        WorkoutLogModel.set_number,
+                        WorkoutLogModel.reps_completed,
+                        WorkoutLogModel.weight_kg,
+                        done_exercise_id.label("exercise_id"),
+                        ExerciseModel.name.label("exercise_name"),
+                        ExerciseModel.muscle_group.label("muscle_group"),
+                    ).select_from(WorkoutLogModel)
                 )
                 .outerjoin(
                     ExerciseModel,

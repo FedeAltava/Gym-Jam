@@ -3,6 +3,7 @@ from datetime import datetime, UTC
 from backend.src.domain.aggregates.workout import Workout
 from backend.src.domain.entities.cardio_entry import CardioEntry
 from backend.src.domain.entities.exercise_log import ExerciseLog
+from backend.src.domain.entities.session_extra_exercise import SessionExtraExercise
 from backend.src.domain.entities.training_day import TrainingDay
 from backend.src.domain.entities.workout_exercise import WorkoutExercise
 from backend.src.domain.entities.workout_session import WorkoutSession
@@ -14,11 +15,13 @@ from backend.src.domain.value_objects import (
     WorkoutName,
     DayOfWeek,
     ExerciseLogId,
+    SessionExtraExerciseId,
     WorkoutSessionId,
 )
 from backend.src.infrastructure.persistence.models import (
     SessionCardioEntryModel,
     SessionExerciseSwapModel,
+    SessionExtraExerciseModel,
     WorkoutModel,
     WorkoutLogModel,
     WorkoutSessionModel,
@@ -113,10 +116,19 @@ class WorkoutSessionMapper:
             log = ExerciseLog(
                 id=ExerciseLogId.from_string(log_model.id).unwrap(),
                 session_id=WorkoutSessionId.from_string(log_model.session_id).unwrap(),
-                workout_exercise_id=WorkoutExerciseId.from_string(log_model.workout_exercise_id).unwrap(),
+                workout_exercise_id=(
+                    WorkoutExerciseId.from_string(log_model.workout_exercise_id).unwrap()
+                    if log_model.workout_exercise_id is not None
+                    else None
+                ),
                 set_number=log_model.set_number,
                 reps_completed=log_model.reps_completed,
                 weight_kg=log_model.weight_kg,
+                session_extra_exercise_id=(
+                    SessionExtraExerciseId.from_string(log_model.session_extra_exercise_id).unwrap()
+                    if log_model.session_extra_exercise_id is not None
+                    else None
+                ),
             )
             logs.append(log)
 
@@ -150,6 +162,15 @@ class WorkoutSessionMapper:
                 )
                 for entry in model.cardio
             ],
+            _extras=[
+                SessionExtraExercise(
+                    id=SessionExtraExerciseId.from_string(extra.id).unwrap(),
+                    session_id=WorkoutSessionId.from_string(extra.session_id).unwrap(),
+                    exercise_id=extra.exercise_id,
+                    created_at=_as_utc(extra.created_at),
+                )
+                for extra in model.extras
+            ],
         )
 
     @staticmethod
@@ -167,7 +188,14 @@ class WorkoutSessionMapper:
             log_model = WorkoutLogModel(
                 id=str(log.id.value),
                 session_id=str(session.id.value),
-                workout_exercise_id=str(log.workout_exercise_id.value),
+                workout_exercise_id=(
+                    str(log.workout_exercise_id.value) if log.workout_exercise_id is not None else None
+                ),
+                session_extra_exercise_id=(
+                    str(log.session_extra_exercise_id.value)
+                    if log.session_extra_exercise_id is not None
+                    else None
+                ),
                 set_number=log.set_number,
                 reps_completed=log.reps_completed,
                 weight_kg=log.weight_kg,
@@ -194,5 +222,14 @@ class WorkoutSessionMapper:
                 created_at=entry.created_at,
             )
             for entry in session.cardio
+        ]
+        session_model.extras = [
+            SessionExtraExerciseModel(
+                id=str(extra.id.value),
+                session_id=str(session.id.value),
+                exercise_id=extra.exercise_id,
+                created_at=extra.created_at,
+            )
+            for extra in session.extras
         ]
         return session_model
