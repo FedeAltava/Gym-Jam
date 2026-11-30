@@ -82,6 +82,8 @@ export interface WorkoutSessionResponse {
   started_at: string;
   status: 'in_progress' | 'completed';
   completed_at: string | null;
+  // Whole seconds between started_at and completed_at; null in progress.
+  duration_seconds: number | null;
   logs: ExerciseLogResponse[];
   swaps: ExerciseSwapResponse[];
   // In the order it was added.

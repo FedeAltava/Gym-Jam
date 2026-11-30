@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '../test/test-utils';
 import { WorkoutSessionPage } from './WorkoutSessionPage';
 import { useAuthStore } from '../store/authStore';
+import { useNavigate } from 'react-router-dom';
 
 vi.mock('../lib/api', async (orig) => ({
   ...(await orig()),
@@ -595,6 +596,9 @@ async function resumeSession(
     swapError?: Error;
     cardio?: { id: string; [field: string]: unknown }[];
     extras?: { id: string; exercise_id: string }[];
+    bodyWeight?: { measured_on: string; weight_kg: number }[];
+    // duration_seconds the server reports when the session is completed.
+    completedDurationSeconds?: number;
   } = {},
 ) {
   const live = {
@@ -611,6 +615,15 @@ async function resumeSession(
       const entry = { id: `c${live.cardio.length + 1}`, ...JSON.parse(options.body as string) };
       live.cardio = [...live.cardio, entry];
       return Promise.resolve(entry);
+    }
+    if (path === '/users/me/body-weight') return Promise.resolve(initial.bodyWeight ?? []);
+    if (path === '/sessions/sess1/complete' && options?.method === 'POST') {
+      Object.assign(live, {
+        status: 'completed',
+        completed_at: new Date().toISOString(),
+        duration_seconds: initial.completedDurationSeconds ?? 3600,
+      });
+      return Promise.resolve({ ...live });
     }
     if (path === '/sessions/sess1/extras' && options?.method === 'POST') {
       const extra = { id: `x${live.extras.length + 1}`, ...JSON.parse(options.body as string) };
@@ -1262,5 +1275,81 @@ describe('Extra exercises', () => {
 
     await screen.findByRole('region', { name: 'Ejercicio Remo con barra' });
     expect(screen.queryByRole('button', { name: 'Quitar Remo con barra' })).not.toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Calories burned — shown when the session is completed
+// ---------------------------------------------------------------------------
+
+describe('Calories burned when completing the session', () => {
+  afterEach(() => sessionStorage.clear());
+
+  it('shows the calories, the kilos moved and the session time, and leaves only on "Continuar"', async () => {
+    const navigate = vi.fn();
+    vi.mocked(useNavigate).mockReturnValue(navigate);
+    const user = await resumeSession({
+      // Newest weigh-in on or before today: 80 kg is the one used.
+      bodyWeight: [{ measured_on: '2020-01-02', weight_kg: 80 }, { measured_on: '2020-01-01', weight_kg: 85 }],
+      logs: [
+        { id: 'l1', session_id: 'sess1', workout_exercise_id: 'we1', session_extra_exercise_id: null, set_number: 1, reps_completed: 10, weight_kg: 80 },
+        { id: 'l2', session_id: 'sess1', workout_exercise_id: 'we1', session_extra_exercise_id: null, set_number: 2, reps_completed: 8, weight_kg: 82.5 },
+        { id: 'l3', session_id: 'sess1', workout_exercise_id: 'we2', session_extra_exercise_id: null, set_number: 1, reps_completed: 12, weight_kg: null },
+      ],
+      completedDurationSeconds: 70 * 60,
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Completar sesión' }));
+
+    const tooltip = await screen.findByRole('dialog', { name: 'Calorías de la sesión' });
+    expect(within(tooltip).getByRole('group', { name: 'Calorías' })).toHaveTextContent('≈ 327kcal');
+    // 10 × 80 + 8 × 82.5; the bodyweight set adds nothing.
+    expect(within(tooltip).getByRole('group', { name: 'Kilos movidos' })).toHaveTextContent('1460kg movidos');
+    expect(within(tooltip).getByRole('group', { name: 'Tiempo' })).toHaveTextContent('1h 10minTiempo');
+    expect(within(tooltip).getByText('Pesas ≈ 327 kcal')).toBeInTheDocument();
+    expect(navigate).not.toHaveBeenCalled();
+
+    await user.click(within(tooltip).getByRole('button', { name: 'Continuar' }));
+
+    expect(navigate).toHaveBeenCalledWith('/workouts/w1');
+  });
+
+  it('adds the cardio of the session to the weights', async () => {
+    const user = await resumeSession({
+      bodyWeight: [{ measured_on: '2026-11-29', weight_kg: 80 }],
+      cardio: [{ id: 'c1', duration_minutes: 10, distance_km: null, speed_kmh: 6, incline_percent: null, calories: 120 }],
+      completedDurationSeconds: 70 * 60,
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Completar sesión' }));
+
+    const tooltip = await screen.findByRole('dialog', { name: 'Calorías de la sesión' });
+    expect(within(tooltip).getByRole('group', { name: 'Calorías' })).toHaveTextContent('≈ 400kcal');
+    expect(within(tooltip).getByText('Pesas ≈ 280 kcal · Cardio ≈ 120 kcal')).toBeInTheDocument();
+  });
+
+  it('without a weigh-in counts the cardio written down and asks for the weight', async () => {
+    const user = await resumeSession({
+      cardio: [{ id: 'c1', duration_minutes: 20, distance_km: null, speed_kmh: null, incline_percent: null, calories: 150 }],
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Completar sesión' }));
+
+    const tooltip = await screen.findByRole('dialog', { name: 'Calorías de la sesión' });
+    expect(within(tooltip).getByRole('group', { name: 'Calorías' })).toHaveTextContent('≈ 150kcal');
+    expect(within(tooltip).getByText('Cardio ≈ 150 kcal')).toBeInTheDocument();
+    expect(within(tooltip).getByText('Registra tu peso en Perfil para estimar las pesas.')).toBeInTheDocument();
+  });
+
+  it('says there is nothing to estimate without a weigh-in or cardio calories', async () => {
+    const user = await resumeSession();
+
+    await user.click(screen.getByRole('button', { name: 'Completar sesión' }));
+
+    const tooltip = await screen.findByRole('dialog', { name: 'Calorías de la sesión' });
+    expect(within(tooltip).getByRole('group', { name: 'Calorías' })).toHaveTextContent('—kcal');
+    expect(within(tooltip).getByText('No hay datos para estimar las calorías.')).toBeInTheDocument();
+    expect(within(tooltip).getByText('Registra tu peso en Perfil para estimar las pesas.')).toBeInTheDocument();
+    expect(within(tooltip).queryByText(/^(Pesas|Cardio) ≈/)).not.toBeInTheDocument();
   });
 });

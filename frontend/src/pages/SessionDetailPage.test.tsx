@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '../test/test-utils';
 import { SessionDetailPage } from './SessionDetailPage';
@@ -134,8 +134,12 @@ const EMPTY_HISTORY = {
  * - /sessions/sess1 → session detail
  * - /sessions?... → paginated history (always empty for isolation)
  */
-function mockApi(sessionFixture: typeof SESSION_WITH_PR & { cardio?: unknown[] } = SESSION_WITH_PR) {
+function mockApi(
+  sessionFixture: typeof SESSION_WITH_PR & { cardio?: unknown[] } = SESSION_WITH_PR,
+  bodyWeight: { measured_on: string; weight_kg: number }[] = [],
+) {
   mockApiFetch.mockImplementation((path: string) => {
+    if (path === '/users/me/body-weight') return Promise.resolve(bodyWeight);
     if (path === '/sessions/sess1') {
       return Promise.resolve(sessionFixture);
     }
@@ -527,5 +531,45 @@ describe('SessionDetailPage — progress chart sheet', () => {
     await user.click(closeBtn);
 
     expect(screen.queryByRole('button', { name: /Cerrar/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('SessionDetailPage — calories burned', () => {
+  it('estimates the session with the weigh-in of that day or the one before', async () => {
+    // Session on 2024-06-03, 1 h: 3.5 MET × 80 kg × 1 h = 280 (not the later 90 kg).
+    mockApi(SESSION_WITH_PR, [
+      { measured_on: '2024-07-01', weight_kg: 90 },
+      { measured_on: '2024-06-01', weight_kg: 80 },
+    ]);
+    renderWithProviders(<SessionDetailPage />);
+
+    const calories = await screen.findByRole('region', { name: 'Calorías quemadas' });
+    await waitFor(() => expect(within(calories).getByText('≈ 280 kcal quemadas')).toBeInTheDocument());
+    expect(within(calories).getByText('Pesas ≈ 280 kcal')).toBeInTheDocument();
+  });
+
+  it('adds the cardio of the session', async () => {
+    mockApi(
+      {
+        ...SESSION_WITH_PR,
+        cardio: [{ id: 'c1', duration_minutes: 30, distance_km: null, speed_kmh: 6, incline_percent: null, calories: 200 }],
+      },
+      [{ measured_on: '2024-06-01', weight_kg: 80 }],
+    );
+    renderWithProviders(<SessionDetailPage />);
+
+    // Weights: 3.5 × 80 × 30/60 = 140; cardio: the 200 written down.
+    const calories = await screen.findByRole('region', { name: 'Calorías quemadas' });
+    await waitFor(() => expect(within(calories).getByText('≈ 340 kcal quemadas')).toBeInTheDocument());
+    expect(within(calories).getByText('Pesas ≈ 140 kcal · Cardio ≈ 200 kcal')).toBeInTheDocument();
+  });
+
+  it('asks for the weight when there is no weigh-in', async () => {
+    mockApi();
+    renderWithProviders(<SessionDetailPage />);
+
+    const calories = await screen.findByRole('region', { name: 'Calorías quemadas' });
+    expect(within(calories).getByText('No hay datos para estimar las calorías.')).toBeInTheDocument();
+    expect(within(calories).getByText('Registra tu peso en Perfil para estimar las pesas.')).toBeInTheDocument();
   });
 });

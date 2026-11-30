@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeftRight, CheckCircle2, Info, Plus, X } from 'lucide-react';
 import { useWorkout } from '../hooks/useWorkouts';
+import { useBodyWeightHistory } from '../hooks/useBodyWeight';
 import { useExercises, useLastSets } from '../hooks/useExercises';
 import {
   useStartSession,
@@ -21,6 +22,9 @@ import { MainExerciseBadge } from '../components/MainExerciseBadge';
 import { ExerciseHowToSheet } from '../components/sessions/ExerciseHowToSheet';
 import { ExerciseSwapSheet } from '../components/sessions/ExerciseSwapSheet';
 import { SessionCardioSection } from '../components/sessions/SessionCardioSection';
+import { SessionCaloriesTooltip } from '../components/sessions/SessionCaloriesTooltip';
+import { bodyWeightOn, estimateSessionCalories, type SessionCalories } from '../lib/calories';
+import { computeVolume } from '../lib/sessionStats';
 import { getExerciseGuide, type ResolvedExerciseGuide } from '../data/exerciseGuides';
 import { ApiError } from '../lib/api';
 import { DAY_LABEL } from '../lib/days';
@@ -678,6 +682,14 @@ export function WorkoutSessionPage() {
   const addExtra = useAddExtraExercise();
   const removeExtra = useRemoveExtraExercise();
   const [addingExtra, setAddingExtra] = useState(false);
+  // Newest weigh-in first; the one of the session's day sizes the calories.
+  const { data: bodyWeights } = useBodyWeightHistory();
+  // Set once the session is completed: the summary bubble shows until "Continuar".
+  const [completedSummary, setCompletedSummary] = useState<{
+    calories: SessionCalories;
+    volumeKg: number;
+    durationSeconds: number;
+  } | null>(null);
   // Planned slot whose replacement is being picked.
   const [swapSlot, setSwapSlot] = useState<WorkoutExerciseResponse | null>(null);
   const [howTo, setHowTo] = useState<{ exerciseName: string; guide: ResolvedExerciseGuide } | null>(null);
@@ -737,7 +749,8 @@ export function WorkoutSessionPage() {
   // local copy so the page offers a new session instead of logging into a
   // finished one.
   const serverCopy = pastSessions?.find((s) => s.id === newSession?.id);
-  if (newSession?.status === 'in_progress' && serverCopy?.status === 'completed') {
+  // The calories bubble of a session completed here keeps the page as it was.
+  if (newSession?.status === 'in_progress' && serverCopy?.status === 'completed' && !completedSummary) {
     setNewSession(null);
   }
 
@@ -1026,9 +1039,19 @@ export function WorkoutSessionPage() {
     completeSession.mutate(
       { sessionId: session.id, workoutId, dayId },
       {
-        onSuccess: () => {
+        onSuccess: (completed) => {
           sessionStorage.removeItem(activeSessionKey);
-          navigate(`/workouts/${workoutId}`);
+          const durationSeconds = completed.duration_seconds ?? elapsedSeconds;
+          setCompletedSummary({
+            calories: estimateSessionCalories({
+              bodyWeightKg: bodyWeightOn(bodyWeights, completed.started_at),
+              durationSeconds,
+              // Fixtures/responses from before cardio existed carry no `cardio`.
+              cardio: completed.cardio ?? [],
+            }),
+            volumeKg: computeVolume(completed.logs),
+            durationSeconds,
+          });
         },
       },
     );
@@ -1556,6 +1579,15 @@ export function WorkoutSessionPage() {
             <path d="M12 9.5V13l2.5 1.5M9 2h6M18.5 6.5l1.5-1.5"/>
           </svg>
         </button>
+      )}
+
+      {completedSummary && (
+        <SessionCaloriesTooltip
+          calories={completedSummary.calories}
+          volumeKg={completedSummary.volumeKg}
+          durationSeconds={completedSummary.durationSeconds}
+          onContinue={() => navigate(`/workouts/${workoutId}`)}
+        />
       )}
 
       {/* Rest timer bottom sheet */}

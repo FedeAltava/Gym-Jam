@@ -1,10 +1,13 @@
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, X } from 'lucide-react';
+import { ArrowLeft, Flame, X } from 'lucide-react';
 import { useSessionDetail, useSessionHistory } from '../hooks/useSessionHistory';
+import { useBodyWeightHistory } from '../hooks/useBodyWeight';
 import { Spinner } from '../components/Spinner';
 import { SessionCardioSection } from '../components/sessions/SessionCardioSection';
 import { DAY_LABEL } from '../lib/days';
+import { bodyWeightOn, caloriesBreakdown, estimateSessionCalories, hasCaloriesEstimate } from '../lib/calories';
+import { computeVolume, formatDuration } from '../lib/sessionStats';
 import type { DayKey } from '../lib/days';
 import type {
   SessionHistoryItemResponse,
@@ -27,19 +30,6 @@ function formatLongDate(iso: string): string {
 
 function toDayLabel(day: string): string {
   return DAY_LABEL[day as DayKey] ?? day;
-}
-
-function formatDuration(seconds: number | null): string {
-  if (seconds === null || seconds < 0) return '—';
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  if (h > 0) return `${h}h ${m}min`;
-  if (m > 0) return `${m}min`;
-  return `${seconds}s`;
-}
-
-function computeVolume(logs: SessionHistoryItemResponse['logs']): number {
-  return logs.reduce((sum, l) => sum + (l.reps_completed * (l.weight_kg ?? 0)), 0);
 }
 
 function formatEstimate(kg: number): string {
@@ -684,6 +674,7 @@ export function SessionDetailPage() {
   const [sheetExercise, setSheetExercise] = useState<string | null>(null);
 
   const { data: session, isLoading } = useSessionDetail(sessionId);
+  const { data: weighIns } = useBodyWeightHistory();
 
   // History is used ONLY to find the previous session of the same workout and
   // to provide data for the per-exercise progress chart.
@@ -726,6 +717,13 @@ export function SessionDetailPage() {
   const dateLabel = formatLongDate(session.started_at);
   const durationLabel = formatDuration(session.duration_seconds);
   const prLabel = `${session.pr_count} ${session.pr_count === 1 ? 'PR' : 'PRs'}`;
+  // Same estimate as the bubble shown when the session was completed.
+  const calories = estimateSessionCalories({
+    bodyWeightKg: bodyWeightOn(weighIns, session.started_at),
+    durationSeconds: session.duration_seconds ?? 0,
+    // Fixtures/responses from before cardio existed carry no `cardio`.
+    cardio: session.cardio ?? [],
+  });
 
   // Previous session of the same workout (most recent before this one)
   const previousSession = allSessions
@@ -791,6 +789,44 @@ export function SessionDetailPage() {
           <StatTile value={durationLabel} label="Duración" valueColor="var(--text)" />
           <StatTile value={prLabel} label="Récords" valueColor="#C6F24E" />
         </div>
+
+        {/* ─── Calories burned ─── */}
+        <section
+          aria-label="Calorías quemadas"
+          style={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: '10px',
+            padding: '12px 14px',
+            marginBottom: '16px',
+            borderRadius: '16px',
+            background: '#111511',
+            border: '1px solid rgba(255,255,255,0.07)',
+          }}
+        >
+          <Flame size={18} style={{ color: 'var(--neon-green)', flexShrink: 0, marginTop: '1px' }} />
+          <div style={{ minWidth: 0 }}>
+            {hasCaloriesEstimate(calories) ? (
+              <>
+                <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text)' }}>
+                  ≈ {calories.total} kcal quemadas
+                </div>
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                  {caloriesBreakdown(calories)}
+                </div>
+              </>
+            ) : (
+              <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text)' }}>
+                No hay datos para estimar las calorías.
+              </div>
+            )}
+            {calories.strength === null && (
+              <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>
+                Registra tu peso en Perfil para estimar las pesas.
+              </div>
+            )}
+          </div>
+        </section>
 
         {/* ─── Previous session banner ─── */}
         {previousSession && (
