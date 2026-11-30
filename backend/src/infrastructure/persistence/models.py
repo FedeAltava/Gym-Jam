@@ -167,6 +167,7 @@ class WorkoutLogModel(Base):
         ),
         Index("ix_workout_logs_session_id", "session_id"),
         Index("ix_workout_logs_workout_exercise_id", "workout_exercise_id"),
+        Index("ix_workout_logs_session_extra_exercise_id", "session_extra_exercise_id"),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     session_id: Mapped[str] = mapped_column(String(36), ForeignKey("workout_sessions.id", ondelete="CASCADE"), nullable=False)

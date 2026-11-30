@@ -105,10 +105,17 @@ class SqlAlchemySessionRepository(SessionRepository):
         await self._session.flush()
 
     async def get_by_id(self, id: WorkoutSessionId) -> WorkoutSession | None:
+        # Every caller changes the session and saves it in the same request.
+        # Lock its row until that request commits or rolls back, so concurrent
+        # changes to one session run one after another: otherwise both load
+        # the same state and save() deletes what the other one just added
+        # (e.g. a set logged while an extra exercise is removed). PostgreSQL
+        # only; SQLite ignores FOR UPDATE.
         stmt = (
             select(WorkoutSessionModel)
             .where(WorkoutSessionModel.id == str(id.value))
             .options(selectinload(WorkoutSessionModel.logs))
+            .with_for_update(of=WorkoutSessionModel)
         )
         result = await self._session.execute(stmt)
         model = result.scalar_one_or_none()

@@ -3,10 +3,13 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import event
+from sqlalchemy.dialects import postgresql
+
 
 from backend.src.domain.entities.workout_session import WorkoutSession
 from backend.src.domain.value_objects import TrainingDayId, WorkoutId, WorkoutSessionId
-from backend.src.infrastructure.persistence.models import TrainingDayModel, WorkoutModel
+from backend.src.infrastructure.persistence.models import TrainingDayModel, WorkoutLogModel, WorkoutModel
 from backend.src.infrastructure.persistence.session_repository import SqlAlchemySessionRepository
 
 
@@ -380,3 +383,37 @@ async def test_resave_removes_logs_absent_from_aggregate(session) -> None:
     assert loaded is not None
     assert len(loaded.logs) == 1
     assert loaded.logs[0].set_number == 1
+
+
+# ─── Concurrent changes to one session ──────────────────────────────────────
+
+
+async def test_get_by_id_locks_the_session_row_until_the_change_commits(session) -> None:
+    # Every caller of get_by_id changes the session and saves it. Without a
+    # row lock, two requests on one session load the same state and the
+    # second save deletes what the first one added (e.g. a set logged while
+    # an extra exercise is removed). SQLite ignores FOR UPDATE; PostgreSQL
+    # serializes the requests on the session row.
+    repo = SqlAlchemySessionRepository(session)
+    wid, td_id = await _insert_workout_and_day(session)
+    s = _make_session(workout_id=wid, training_day_id=td_id)
+    await repo.save(s)
+    statements = []
+
+    def capture(state) -> None:  # noqa: ANN001
+        statements.append(str(state.statement.compile(dialect=postgresql.dialect())))
+
+    event.listen(session.sync_session, "do_orm_execute", capture)
+    try:
+        await repo.get_by_id(s.id)
+    finally:
+        event.remove(session.sync_session, "do_orm_execute", capture)
+
+    session_selects = [sql for sql in statements if "FROM workout_sessions" in sql]
+    assert session_selects and all("FOR UPDATE OF workout_sessions" in sql for sql in session_selects)
+
+
+def test_logs_are_indexed_by_extra_exercise() -> None:
+    # Removing an extra (or its session) checks workout_logs for its sets.
+    indexed = [list(index.columns.keys()) for index in WorkoutLogModel.__table__.indexes]
+    assert ["session_extra_exercise_id"] in indexed

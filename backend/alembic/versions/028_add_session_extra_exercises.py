@@ -45,6 +45,12 @@ def upgrade() -> None:
             nullable=True,
         ),
     )
+    # Removing an extra (or its session) looks up its sets by this column.
+    op.create_index(
+        "ix_workout_logs_session_extra_exercise_id",
+        "workout_logs",
+        ["session_extra_exercise_id"],
+    )
     op.alter_column("workout_logs", "workout_exercise_id", existing_type=sa.String(36), nullable=True)
     op.create_unique_constraint(
         "uq_workout_logs_session_extra_set",
@@ -65,6 +71,7 @@ def downgrade() -> None:
     op.drop_constraint("ck_workout_logs_one_exercise_ref", "workout_logs", type_="check")
     op.drop_constraint("uq_workout_logs_session_extra_set", "workout_logs", type_="unique")
     op.alter_column("workout_logs", "workout_exercise_id", existing_type=sa.String(36), nullable=False)
+    op.drop_index("ix_workout_logs_session_extra_exercise_id", table_name="workout_logs")
     op.drop_column("workout_logs", "session_extra_exercise_id")
     op.drop_index("ix_session_extra_exercises_session_id", table_name="session_extra_exercises")
     op.drop_table("session_extra_exercises")
