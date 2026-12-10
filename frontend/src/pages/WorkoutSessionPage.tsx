@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeftRight, CheckCircle2, Info, Plus, X } from 'lucide-react';
+import { ArrowLeftRight, CheckCircle2, Flame, Info, Plus, X } from 'lucide-react';
 import { useWorkout } from '../hooks/useWorkouts';
 import { useBodyWeightHistory } from '../hooks/useBodyWeight';
 import { useExercises, useLastSets } from '../hooks/useExercises';
@@ -23,7 +23,17 @@ import { ExerciseHowToSheet } from '../components/sessions/ExerciseHowToSheet';
 import { ExerciseSwapSheet } from '../components/sessions/ExerciseSwapSheet';
 import { SessionCardioSection } from '../components/sessions/SessionCardioSection';
 import { SessionCaloriesTooltip } from '../components/sessions/SessionCaloriesTooltip';
+import { ProgressionHintBanner } from '../components/sessions/ProgressionHintBanner';
+import { useCompletedSessionsSince } from '../hooks/useSessionHistory';
+import { useDismissedHints } from '../hooks/useDismissedHints';
 import { bodyWeightOn, estimateSessionCalories, type SessionCalories } from '../lib/calories';
+import {
+  latestSessionSets,
+  progressionHint,
+  repRange,
+  type ProgressionHint,
+  type SetProposal,
+} from '../lib/progression';
 import { computeVolume } from '../lib/sessionStats';
 import { getExerciseGuide, type ResolvedExerciseGuide } from '../data/exerciseGuides';
 import { ApiError } from '../lib/api';
@@ -47,6 +57,9 @@ function formatElapsed(seconds: number): string {
   const s = seconds % 60;
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
+
+// Weeks of completed sessions read for the progression hints.
+const HISTORY_WEEKS = 16;
 
 // An extra exercise has no plan: it shows the project's default for new exercises.
 const EXTRA_EXERCISE_SETS = 3;
@@ -85,7 +98,19 @@ interface NumericInputProps {
   flex1?: boolean;
   suffix?: string;
   integer?: boolean;
+  // A value the app proposes: green outline, or the flame of "add weight".
+  mark?: 'proposal' | 'flame';
+  // Small tag over the field's corner ("+1").
+  badge?: string;
 }
+
+const MARK_STYLES = {
+  proposal: { background: 'rgba(43,229,129,0.08)', border: '1px solid rgba(43,229,129,0.55)' },
+  flame: {
+    background: 'linear-gradient(0deg, rgba(255,80,30,0.32) 0%, rgba(255,140,40,0.12) 55%, rgba(255,200,80,0.04) 100%)',
+    border: '1px solid rgba(255,150,60,0.85)',
+  },
+} as const;
 
 function NumericInput({
   value,
@@ -96,6 +121,8 @@ function NumericInput({
   flex1,
   suffix,
   integer = false,
+  mark,
+  badge,
 }: NumericInputProps) {
   // Spanish decimals: shown with a comma, typed with a comma or a point.
   const fmt = (v: number) =>
@@ -122,16 +149,41 @@ function NumericInput({
     <div
       role="group"
       aria-label={ariaLabel}
+      data-mark={mark}
+      className={mark === 'flame' ? 'set-input-flame' : undefined}
       style={{
+        position: 'relative',
         display: 'flex',
         alignItems: 'center',
         gap: '4px',
         background: 'rgba(255,255,255,0.05)',
+        border: '1px solid transparent',
         borderRadius: '10px',
         padding: '4px 10px',
+        ...(mark ? MARK_STYLES[mark] : {}),
         ...(flex1 ? { flex: 1 } : {}),
       }}
     >
+      {mark === 'flame' && <Flame size={14} color="#FF9A3D" aria-hidden="true" style={{ flexShrink: 0 }} />}
+      {badge && (
+        <span
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            top: '-7px',
+            right: '-7px',
+            padding: '1px 4px',
+            borderRadius: '6px',
+            background: 'var(--neon-green)',
+            color: 'rgb(6,33,15)',
+            fontSize: '10px',
+            fontWeight: 800,
+            lineHeight: 1.3,
+          }}
+        >
+          {badge}
+        </span>
+      )}
       <input
         type="text"
         inputMode={integer ? 'numeric' : 'decimal'}
@@ -190,6 +242,10 @@ interface SetRowProps {
   dayId: string;
   sessionCompleted: boolean;
   onDoneSetsChange: (delta: number) => void;
+  // How the progression hint changed the suggested reps, if it did.
+  repsMark?: SetProposal['repsMark'];
+  // The progression hint asks to raise this set's weight.
+  weightMark?: boolean;
 }
 
 function SetRow({
@@ -205,6 +261,8 @@ function SetRow({
   dayId,
   sessionCompleted,
   onDoneSetsChange,
+  repsMark = null,
+  weightMark = false,
 }: SetRowProps) {
   // Seed stepper values from existing log or suggestions.
   const [reps, setReps] = useState<number>(
@@ -225,6 +283,11 @@ function SetRow({
     setReps(suggestedReps);
     setWeight(suggestedWeight ?? 0);
   }
+  // A proposed value stays marked until the user edits that field or logs the set.
+  const [repsTouched, setRepsTouched] = useState(false);
+  const [weightTouched, setWeightTouched] = useState(false);
+  const showRepsMark = !!repsMark && !log && !repsTouched && reps === suggestedReps;
+  const showWeightMark = weightMark && !log && !weightTouched && weight === suggestedWeight;
 
   const logSet = useLogSet();
   const updateLog = useUpdateLog();
@@ -314,6 +377,7 @@ function SetRow({
   function handleRepsChange(newReps: number) {
     setReps(newReps);
     setEdited(true);
+    setRepsTouched(true);
     // If already logged, PATCH immediately
     if (isLogged && log) {
       updateLog.mutate(
@@ -333,6 +397,7 @@ function SetRow({
   function handleWeightChange(newWeight: number) {
     setWeight(newWeight);
     setEdited(true);
+    setWeightTouched(true);
     // If already logged, PATCH immediately
     if (isLogged && log) {
       const weightKg = Number.isFinite(newWeight) && newWeight >= 0 ? newWeight : 0;
@@ -384,6 +449,8 @@ function SetRow({
         disabled={isDisabled}
         aria-label={`Repeticiones, serie ${setNumber}`}
         integer
+        mark={showRepsMark ? 'proposal' : undefined}
+        badge={showRepsMark && repsMark === 'plus-one' ? '+1' : undefined}
       />
 
       {/* Weight input — expands to fill remaining space */}
@@ -396,6 +463,7 @@ function SetRow({
           aria-label={`Peso kg, serie ${setNumber}`}
           flex1
           suffix="kg"
+          mark={showWeightMark ? 'flame' : undefined}
         />
       )}
       {isBodyweight && (
@@ -476,6 +544,11 @@ interface ExerciseBlockProps {
   // Removes an extra exercise added by mistake; null when it cannot be removed.
   onRemove: (() => void) | null;
   errorMessage: string | null;
+  // What to do today from the last session; it pre-fills and marks the sets.
+  hint: ProgressionHint | null;
+  // The user closed the hint's banner; its marks stay on the sets.
+  hintDismissed: boolean;
+  onDismissHint: () => void;
 }
 
 const swapButtonStyle = {
@@ -526,11 +599,15 @@ function ExerciseBlock({
   isExtra,
   onRemove,
   errorMessage,
+  hint,
+  hintDismissed,
+  onDismissHint,
 }: ExerciseBlockProps) {
   const logsBySet = new Map(logs.map((l) => [l.set_number, l]));
   const totalSets = exercise.sets + extraSets;
   // The plan's weight belongs to the planned exercise, not to a substitute.
   const planWeight = swappedFrom ? null : exercise.weight_kg;
+  const range = repRange(exercise.reps_per_set);
 
   return (
     <section
@@ -570,7 +647,7 @@ function ExerciseBlock({
           )}
           <p style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px', marginTop: '4px' }}>
             {muscleGroup && `${muscleGroup} · `}
-            {exercise.sets} series · {exercise.reps_per_set} reps
+            {exercise.sets} series · {range.bottom}-{range.top} reps
           </p>
           {errorMessage && <p className="text-xs text-danger" style={{ marginTop: '4px' }}>{errorMessage}</p>}
         </div>
@@ -619,9 +696,12 @@ function ExerciseBlock({
           )}
         </div>
       )}
+      {hint && !hintDismissed && <ProgressionHintBanner hint={hint} onDismiss={onDismissHint} />}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
         {Array.from({ length: totalSets }, (_, i) => i + 1).map((setNum) => {
           const lastLog = lastSets.get(setNum);
+          // The hint covers the planned sets; extra sets keep the last-set suggestion.
+          const proposal = hint?.sets[setNum - 1];
           return (
             <SetRow
               key={setNum}
@@ -629,14 +709,16 @@ function ExerciseBlock({
               exercise={exercise}
               isExtra={isExtra}
               setNumber={setNum}
-              suggestedReps={lastLog?.reps_completed ?? exercise.reps_per_set}
-              suggestedWeight={lastLog?.weight_kg ?? planWeight}
+              suggestedReps={proposal?.reps ?? lastLog?.reps_completed ?? exercise.reps_per_set}
+              suggestedWeight={proposal?.weightKg ?? lastLog?.weight_kg ?? planWeight}
               isBodyweight={isBodyweight}
               existingLog={logsBySet.get(setNum)}
               workoutId={workoutId}
               dayId={dayId}
               sessionCompleted={sessionCompleted}
               onDoneSetsChange={onDoneSetsChange}
+              repsMark={proposal?.repsMark}
+              weightMark={proposal?.weightMark}
             />
           );
         })}
@@ -771,6 +853,19 @@ export function WorkoutSessionPage() {
     const bySet = lastSetsByExercise.get(set.exercise_id) ?? new Map<number, LastSetResponse>();
     bySet.set(set.set_number, set);
     lastSetsByExercise.set(set.exercise_id, bySet);
+  }
+
+  // Progression hints: the last sets above may mix sessions and include this
+  // one, so the hint reads the exercise's latest completed session instead.
+  const [historyFrom] = useState(() =>
+    new Date(Date.now() - HISTORY_WEEKS * 7 * 86_400_000).toISOString().slice(0, 10),
+  );
+  const { data: completedHistory } = useCompletedSessionsSince(historyFrom);
+  const dismissedHints = useDismissedHints(newSession?.id ?? '');
+  function hintFor(doneId: string, slot: WorkoutExerciseResponse, isBodyweight: boolean): ProgressionHint | null {
+    if (newSession?.status !== 'in_progress') return null;
+    const lastDone = latestSessionSets(completedHistory?.items ?? [], doneId, slot.sets);
+    return lastDone ? progressionHint({ lastSets: lastDone, topReps: slot.reps_per_set, isBodyweight }) : null;
   }
 
   // Live timer — wall-clock time since the server's started_at, so it keeps
@@ -1339,15 +1434,20 @@ export function WorkoutSessionPage() {
               const twinInCatalog = twin !== null && exerciseById.has(twin.id);
               const exerciseName = catalogExercise?.name ?? doneId;
               const guide = getExerciseGuide(doneId);
+              const isBodyweight = catalogExercise?.is_bodyweight ?? false;
+              const hintKey = `${exercise.id}:${doneId}`;
               return (
                 <ExerciseBlock
                   // Remount on swap so set rows re-seed their suggestions.
-                  key={`${exercise.id}:${doneId}`}
+                  key={hintKey}
                   sessionId={session.id}
                   exercise={exercise}
                   exerciseName={exerciseName}
                   muscleGroup={catalogExercise?.muscle_group ?? ''}
-                  isBodyweight={catalogExercise?.is_bodyweight ?? false}
+                  isBodyweight={isBodyweight}
+                  hint={hintFor(doneId, exercise, isBodyweight)}
+                  hintDismissed={dismissedHints.isDismissed(hintKey)}
+                  onDismissHint={() => dismissedHints.dismiss(hintKey)}
                   logs={exerciseLogs}
                   lastSets={lastSetsByExercise.get(doneId) ?? new Map()}
                   swappedFrom={isSwapped ? (plannedExercise?.name ?? exercise.exercise_id) : null}
@@ -1397,6 +1497,7 @@ export function WorkoutSessionPage() {
               const exerciseName = catalogExercise?.name ?? extra.exercise_id;
               const guide = getExerciseGuide(extra.exercise_id);
               const canRemove = session.status === 'in_progress' && !loggedExtras.has(extra.id);
+              const isBodyweight = catalogExercise?.is_bodyweight ?? false;
               return (
                 <ExerciseBlock
                   key={extra.id}
@@ -1404,7 +1505,10 @@ export function WorkoutSessionPage() {
                   exercise={slot}
                   exerciseName={exerciseName}
                   muscleGroup={catalogExercise?.muscle_group ?? ''}
-                  isBodyweight={catalogExercise?.is_bodyweight ?? false}
+                  isBodyweight={isBodyweight}
+                  hint={hintFor(extra.exercise_id, slot, isBodyweight)}
+                  hintDismissed={dismissedHints.isDismissed(extra.id)}
+                  onDismissHint={() => dismissedHints.dismiss(extra.id)}
                   logs={session.logs.filter((l) => l.session_extra_exercise_id === extra.id)}
                   lastSets={lastSetsByExercise.get(extra.exercise_id) ?? new Map()}
                   swappedFrom={null}

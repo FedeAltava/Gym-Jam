@@ -1,4 +1,4 @@
-import { screen, waitFor, within, act } from '@testing-library/react';
+import { screen, waitFor, within, act, cleanup } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '../test/test-utils';
 import { WorkoutSessionPage } from './WorkoutSessionPage';
@@ -599,6 +599,8 @@ async function resumeSession(
     bodyWeight?: { measured_on: string; weight_kg: number }[];
     // duration_seconds the server reports when the session is completed.
     completedDurationSeconds?: number;
+    // Completed sessions of any day, as GET /sessions?status=completed lists them.
+    completedHistory?: unknown[];
   } = {},
 ) {
   const live = {
@@ -658,6 +660,10 @@ async function resumeSession(
       return Promise.resolve(live);
     }
     if (path.startsWith('/workouts/w1/days/day1/sessions')) return Promise.resolve([live, ...(initial.history ?? [])]);
+    if (path.startsWith('/sessions?')) {
+      const items = initial.completedHistory ?? [];
+      return Promise.resolve({ items, total: items.length, page: 1, page_size: 100 });
+    }
     if (path.startsWith('/workouts')) return Promise.resolve(initial.workout ?? WORKOUT_FIXTURE);
     if (path.startsWith('/exercises/last-sets')) {
       return typeof initial.lastSets === 'function' ? initial.lastSets() : Promise.resolve(initial.lastSets ?? []);
@@ -1199,7 +1205,7 @@ describe('Extra exercises', () => {
 
     const extra = await screen.findByRole('region', { name: 'Ejercicio Remo con barra' });
     expect(within(extra).getAllByRole('button', { name: /^Marcar serie \d como hecha$/ })).toHaveLength(3);
-    expect(within(extra).getByText(/3 series · 10 reps/)).toBeInTheDocument();
+    expect(within(extra).getByText(/3 series · 6-10 reps/)).toBeInTheDocument();
     expect(within(extra).queryByRole('button', { name: /^Cambiar/ })).not.toBeInTheDocument();
     expect(within(extra).queryByText('Principal')).not.toBeInTheDocument();
     // Progress counts the extra's sets: 3 + 2 planned + 3 extra.
@@ -1351,5 +1357,176 @@ describe('Calories burned when completing the session', () => {
     expect(within(tooltip).getByText('No hay datos para estimar las calorías.')).toBeInTheDocument();
     expect(within(tooltip).getByText('Registra tu peso en Perfil para estimar las pesas.')).toBeInTheDocument();
     expect(within(tooltip).queryByText(/^(Pesas|Cardio) ≈/)).not.toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Progression hints — double progression from the exercise's last session
+// ---------------------------------------------------------------------------
+
+/** A completed session of the history with [exercise, set, reps, kg] logs. */
+function completedSession(id: string, startedAt: string, logs: [string, number, number, number | null][]) {
+  return {
+    id,
+    workout_id: 'w1',
+    training_day_id: 'day1',
+    workout_name: 'Push Pull Legs',
+    day_of_week: 'MONDAY',
+    started_at: startedAt,
+    completed_at: startedAt,
+    status: 'completed',
+    duration_seconds: 3600,
+    pr_count: 0,
+    records: [],
+    cardio: [],
+    logs: logs.map(([exerciseId, set, reps, kg], i) => ({
+      id: `${id}-${i}`,
+      workout_exercise_id: null,
+      exercise_id: exerciseId,
+      exercise_name: exerciseId,
+      muscle_group: null,
+      set_number: set,
+      reps_completed: reps,
+      weight_kg: kg,
+    })),
+  };
+}
+
+// Press banca (3 × 6-10) reached the top in every set; Dominadas (2 × 8-12) did 9 and 8.
+const TOP_REACHED_HISTORY = [
+  completedSession('h1', '2026-12-01T06:30:00Z', [
+    ['e1', 1, 8, 75],
+    ['e1', 2, 8, 75],
+    ['e1', 3, 8, 75],
+  ]),
+  completedSession('h2', '2026-12-08T06:30:00Z', [
+    ['e1', 1, 10, 80],
+    ['e1', 2, 10, 80],
+    ['e1', 3, 10, 80],
+    ['e2', 1, 9, null],
+    ['e2', 2, 8, null],
+  ]),
+];
+
+function exerciseCard(name: string) {
+  return screen.getByRole('region', { name: `Ejercicio ${name}` });
+}
+
+function setField(card: HTMLElement, field: 'Repeticiones' | 'Peso kg', setNumber: number) {
+  return within(card).getByRole('group', { name: `${field}, serie ${setNumber}` });
+}
+
+const fieldValue = (group: HTMLElement) => (within(group).getByRole('textbox') as HTMLInputElement).value;
+
+describe('Progression hints', () => {
+  afterEach(() => {
+    sessionStorage.clear();
+    localStorage.clear();
+  });
+
+  it('asks to add weight once every set reached the top, proposing the bottom reps and marking the weight', async () => {
+    // The per-set last sets disagree: the hint follows the latest completed session.
+    await resumeSession({ completedHistory: TOP_REACHED_HISTORY, lastSets: [lastSet('e1', 1, 7, 70)] });
+
+    const card = exerciseCard('Press banca');
+    expect(await within(card).findByText('Toca subir peso')).toBeInTheDocument();
+    expect(
+      within(card).getByText(
+        'La última vez: 10 · 10 · 10 con 80 kg. Pon el peso nuevo y apunta a 6 reps. Si el salto es grande, súbelo solo en la primera serie.',
+      ),
+    ).toBeInTheDocument();
+    for (const setNumber of [1, 2, 3]) {
+      expect(fieldValue(setField(card, 'Repeticiones', setNumber))).toBe('6');
+      expect(setField(card, 'Repeticiones', setNumber)).toHaveAttribute('data-mark', 'proposal');
+      expect(fieldValue(setField(card, 'Peso kg', setNumber))).toBe('80');
+      expect(setField(card, 'Peso kg', setNumber)).toHaveAttribute('data-mark', 'flame');
+    }
+  });
+
+  it('adds one rep per set below the top and marks those reps with +1', async () => {
+    await resumeSession({ completedHistory: TOP_REACHED_HISTORY });
+
+    const card = exerciseCard('Dominadas');
+    expect(await within(card).findByText('Hoy: +1 repetición por serie')).toBeInTheDocument();
+    expect(within(card).getByText('La última vez: 9 · 8.')).toBeInTheDocument();
+    expect(fieldValue(setField(card, 'Repeticiones', 1))).toBe('10');
+    expect(fieldValue(setField(card, 'Repeticiones', 2))).toBe('9');
+    expect(setField(card, 'Repeticiones', 1)).toHaveAttribute('data-mark', 'proposal');
+    expect(within(card).getAllByText('+1')).toHaveLength(2);
+  });
+
+  it('shows the range of the routine reps under each exercise', async () => {
+    await resumeSession();
+
+    expect(within(exerciseCard('Press banca')).getByText('Pecho · 3 series · 6-10 reps')).toBeInTheDocument();
+    expect(within(exerciseCard('Dominadas')).getByText('Espalda · 2 series · 8-12 reps')).toBeInTheDocument();
+  });
+
+  it('drops the mark of a field the user edits and of a set already logged', async () => {
+    const user = await resumeSession({
+      completedHistory: TOP_REACHED_HISTORY,
+      logs: [
+        { id: 'l1', session_id: 'sess1', workout_exercise_id: 'we1', set_number: 1, reps_completed: 7, weight_kg: 85 },
+      ],
+    });
+
+    const card = exerciseCard('Press banca');
+    await within(card).findByText('Toca subir peso');
+    expect(setField(card, 'Peso kg', 1)).not.toHaveAttribute('data-mark');
+    expect(setField(card, 'Repeticiones', 1)).not.toHaveAttribute('data-mark');
+
+    const weight2 = within(setField(card, 'Peso kg', 2)).getByRole('textbox');
+    await user.clear(weight2);
+    await user.type(weight2, '85');
+    await user.tab();
+
+    expect(setField(card, 'Peso kg', 2)).not.toHaveAttribute('data-mark');
+    expect(setField(card, 'Repeticiones', 2)).toHaveAttribute('data-mark', 'proposal');
+    expect(setField(card, 'Peso kg', 3)).toHaveAttribute('data-mark', 'flame');
+  });
+
+  it('closes the hint with its X for the rest of the session, keeping the marks', async () => {
+    const user = await resumeSession({ completedHistory: TOP_REACHED_HISTORY });
+
+    const card = exerciseCard('Press banca');
+    await within(card).findByText('Toca subir peso');
+    await user.click(within(card).getByRole('button', { name: 'Cerrar aviso' }));
+
+    expect(within(card).queryByText('Toca subir peso')).not.toBeInTheDocument();
+    expect(setField(card, 'Peso kg', 1)).toHaveAttribute('data-mark', 'flame');
+    // The other exercise keeps its hint.
+    expect(within(exerciseCard('Dominadas')).getByText('Hoy: +1 repetición por serie')).toBeInTheDocument();
+  });
+
+  it('keeps a closed hint closed when the session is opened again', async () => {
+    const user = await resumeSession({ completedHistory: TOP_REACHED_HISTORY });
+    await user.click(await within(exerciseCard('Press banca')).findByRole('button', { name: 'Cerrar aviso' }));
+    cleanup();
+
+    await resumeSession({ completedHistory: TOP_REACHED_HISTORY });
+
+    const card = exerciseCard('Press banca');
+    await within(exerciseCard('Dominadas')).findByText('Hoy: +1 repetición por serie');
+    expect(within(card).queryByText('Toca subir peso')).not.toBeInTheDocument();
+    expect(setField(card, 'Peso kg', 1)).toHaveAttribute('data-mark', 'flame');
+  });
+
+  it('gives no hint when the latest session missed a planned set, keeping the last-set suggestions', async () => {
+    await resumeSession({
+      completedHistory: [
+        completedSession('h1', '2026-12-08T06:30:00Z', [
+          ['e1', 1, 10, 80],
+          ['e1', 2, 10, 80],
+        ]),
+      ],
+      lastSets: [lastSet('e1', 1, 9, 77.5)],
+    });
+
+    const card = exerciseCard('Press banca');
+    await waitFor(() => expect(fieldValue(setField(card, 'Repeticiones', 1))).toBe('9'));
+    expect(fieldValue(setField(card, 'Peso kg', 1))).toBe('77,5');
+    expect(within(card).queryByText('Toca subir peso')).not.toBeInTheDocument();
+    expect(within(card).queryByRole('button', { name: 'Cerrar aviso' })).not.toBeInTheDocument();
+    expect(setField(card, 'Repeticiones', 1)).not.toHaveAttribute('data-mark');
   });
 });

@@ -12,6 +12,7 @@ The target use case is the person who wants a structured gym log without the noi
 
 - **Workout plans** — create routines with named training days (Mon–Sun) and drag-to-reorder exercises
 - **Live session** — log reps and weight per set, inline edit without re-submission, add extra sets on the fly, defaults to 4 sets per exercise
+- **Progression hints** — double progression per exercise: the routine's reps are the top of an 8-12-style range (top − 4 to top); from the exercise's latest completed session the session suggests "Toca subir peso" (every set at the top: reps pre-filled at the bottom, weight field with a flame), "Hoy: +1 repetición por serie" or "Peso demasiado alto: baja un poco"; proposed values are marked until edited, and the hint closes with an X for that session
 - **Rest timer** — countdown and ascending modes, preset buttons (1:00 / 1:30 / 2:00 / 3:00), Wake Lock keeps the screen on
 - **Sticky timer FAB** — floating button follows scroll so the timer is always one tap away, pulses green while running
 - **Personal records** — auto-detected on session complete; session detail shows a PR badge per set
