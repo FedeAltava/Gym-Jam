@@ -1,8 +1,16 @@
 const DAY_LETTERS = ['L', 'M', 'X', 'J', 'V', 'S', 'D'] as const;
 
+export interface WeekCalories {
+  /** Estimated kcal of this week's sessions. */
+  total: number;
+  /** Some session had no weigh-in to estimate its weights. */
+  missingWeight: boolean;
+}
+
 interface WeeklyChartProps {
   /** Active streak from the stats endpoint. */
   streak: number;
+  calories: WeekCalories;
   /** Per-day activity metric (volume in kg), Monday-first, always 7 entries. */
   volumes: readonly number[];
   /** Monday-first index of today (0–6). */
@@ -14,7 +22,7 @@ interface WeeklyChartProps {
 }
 
 /** Home hero: the active streak over this week's volume per day. */
-export function WeeklyChart({ streak, volumes, todayIndex, sessionsThisWeek, planDaysCount }: WeeklyChartProps) {
+export function WeeklyChart({ streak, calories, volumes, todayIndex, sessionsThisWeek, planDaysCount }: WeeklyChartProps) {
   const max = Math.max(...volumes, 1);
 
   return (
@@ -87,6 +95,14 @@ export function WeeklyChart({ streak, volumes, todayIndex, sessionsThisWeek, pla
             días seguidos
           </span>
         </div>
+        <div style={{ fontSize: '14px', color: '#9fb0a2', fontWeight: 600, marginTop: '10px' }}>
+          {calories.total > 0 ? `≈ ${calories.total}` : '0'} kcal quemadas esta semana
+        </div>
+        {calories.missingWeight && (
+          <div style={{ fontSize: '12px', color: '#7E8A7E', marginTop: '4px' }}>
+            Registra tu peso en Perfil para estimar las pesas.
+          </div>
+        )}
 
         {/* Week header */}
         <div

@@ -119,10 +119,14 @@ interface Overrides {
   stats?: typeof STATS_FIXTURE;
   workouts?: unknown[];
   sessions?: unknown[];
+  weighIns?: unknown[];
 }
 
 function mockApi(overrides: Overrides = {}) {
   mockApiFetch.mockImplementation((path: string) => {
+    if (path.startsWith('/users/me/body-weight')) {
+      return Promise.resolve(overrides.weighIns ?? []);
+    }
     if (path.startsWith('/users/me/stats')) {
       return Promise.resolve(overrides.stats ?? STATS_FIXTURE);
     }
@@ -339,5 +343,49 @@ describe('Next workout by what is pending', () => {
 
     expect(await screen.findByText('Próxima semana · Lunes')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Empezar sesión' })).toHaveAttribute('href', '/workouts/w1/session/day-mon');
+  });
+});
+
+describe('Calories burned this week', () => {
+  const hourLong = (id: string, date: string, cardio: unknown[] = []) => ({
+    ...makeSession(id, 'Torso/Pierna', new Date(date)),
+    duration_seconds: 3600,
+    cardio,
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-12T09:00:00Z')); // Thursday
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("adds up this week's session estimates under the streak", async () => {
+    mockApi({
+      weighIns: [{ measured_on: '2026-11-01', weight_kg: 80 }],
+      sessions: [
+        // 1 h of weights at 80 kg: 3.5 MET × 80 kg × 1 h = 280 kcal.
+        hourLong('s1', '2026-11-10T05:30:00Z'),
+        // 50 min of weights (233 kcal) plus 10 min of cardio written as 100 kcal.
+        hourLong('s2', '2026-11-11T05:30:00Z', [
+          { id: 'c1', duration_minutes: 10, distance_km: null, speed_kmh: null, incline_percent: null, calories: 100 },
+        ]),
+        // Last week's session does not count.
+        hourLong('s3', '2026-11-05T05:30:00Z'),
+      ],
+    });
+    renderWithProviders(<DashboardPage />);
+
+    const hero = await screen.findByRole('region', { name: 'Esta semana' });
+    expect(within(hero).getByText('≈ 613 kcal quemadas esta semana')).toBeInTheDocument();
+    expect(within(hero).queryByText(/Registra tu peso/)).not.toBeInTheDocument();
+  });
+
+  it('asks for a weigh-in when the weights cannot be estimated', async () => {
+    mockApi({ weighIns: [], sessions: [hourLong('s1', '2026-11-10T05:30:00Z')] });
+    renderWithProviders(<DashboardPage />);
+
+    const hero = await screen.findByRole('region', { name: 'Esta semana' });
+    expect(within(hero).getByText('0 kcal quemadas esta semana')).toBeInTheDocument();
+    expect(within(hero).getByText('Registra tu peso en Perfil para estimar las pesas.')).toBeInTheDocument();
   });
 });

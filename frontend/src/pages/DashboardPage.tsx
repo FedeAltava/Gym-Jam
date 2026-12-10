@@ -8,8 +8,16 @@ import { useUserStats } from '../hooks/useStats';
 import { useActiveWorkout } from '../hooks/useActiveWorkout';
 import { useExercises } from '../hooks/useExercises';
 import { useCompletedSessionsSince } from '../hooks/useSessionHistory';
+import { useBodyWeightHistory } from '../hooks/useBodyWeight';
+import { bodyWeightOn, estimateSessionCalories } from '../lib/calories';
 import { DAYS, type DayKey } from '../lib/days';
-import type { ExerciseResponse, SessionHistoryItemResponse, WorkoutResponse } from '../types/api';
+import type {
+  BodyWeightEntryResponse,
+  ExerciseResponse,
+  SessionHistoryItemResponse,
+  WorkoutResponse,
+} from '../types/api';
+import type { WeekCalories } from '../components/dashboard/WeeklyChart';
 
 const CONSISTENCY_WEEKS = 8;
 const WEEK_MS = 7 * 86_400_000;
@@ -86,6 +94,25 @@ function weeklySessions(sessions: SessionHistoryItemResponse[], weekStart: Date)
   });
 }
 
+/** Sum of this week's session estimates, the same one each session detail shows. */
+function weekCalories(
+  sessions: SessionHistoryItemResponse[],
+  weighIns: BodyWeightEntryResponse[] | undefined,
+): WeekCalories {
+  let total = 0;
+  let missingWeight = false;
+  for (const session of sessions) {
+    const calories = estimateSessionCalories({
+      bodyWeightKg: bodyWeightOn(weighIns, session.started_at),
+      durationSeconds: session.duration_seconds ?? 0,
+      cardio: session.cardio ?? [],
+    });
+    total += calories.total;
+    if (calories.strength === null) missingWeight = true;
+  }
+  return { total, missingWeight };
+}
+
 function sessionVolumeKg(session: SessionHistoryItemResponse): number {
   return session.logs.reduce(
     (total, log) => total + log.reps_completed * (log.weight_kg ?? 0),
@@ -98,6 +125,7 @@ export function DashboardPage() {
   const { data: stats, isLoading: statsLoading } = useUserStats();
   const { activeWorkout, isLoading: workoutsLoading } = useActiveWorkout();
   const { data: catalog } = useExercises();
+  const { data: weighIns, isLoading: weighInsLoading } = useBodyWeightHistory();
 
   const now = new Date();
   const todayIdx = mondayFirstIndexUTC(now);
@@ -125,7 +153,7 @@ export function DashboardPage() {
       .filter((idx) => idx >= 0),
   );
 
-  const isLoading = statsLoading || workoutsLoading || historyLoading;
+  const isLoading = statsLoading || workoutsLoading || historyLoading || weighInsLoading;
 
   return (
     <div>
@@ -145,6 +173,7 @@ export function DashboardPage() {
         <div className="grid gap-4">
           <WeeklyChart
             streak={stats?.streak ?? 0}
+            calories={weekCalories(thisWeekSessions, weighIns)}
             volumes={volumes}
             todayIndex={todayIdx}
             sessionsThisWeek={thisWeekSessions.length}
