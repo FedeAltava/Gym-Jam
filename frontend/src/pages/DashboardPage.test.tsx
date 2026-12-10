@@ -310,17 +310,18 @@ describe('Next workout by what is pending', () => {
     expect(screen.queryByRole('link', { name: /Empezar el día de hoy/ })).not.toBeInTheDocument();
   });
 
-  it("offers today's routine day as an alternative when an earlier one is pending", async () => {
+  it("suggests today's routine day and offers the earlier pending one as an alternative", async () => {
     at('2026-11-12T09:00:00Z'); // Thursday
     mockApi({ workouts: [ROUTINE], sessions: [trained('s1', 'MONDAY', '2026-11-09T05:30:00Z')] });
     renderWithProviders(<DashboardPage />);
 
-    expect(await screen.findByText('Pendiente · Martes')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Empezar sesión' })).toHaveAttribute('href', '/workouts/w1/session/day-tue');
-    expect(screen.getByRole('link', { name: 'Empezar el día de hoy: Jueves' })).toHaveAttribute(
+    expect(await screen.findByText('Hoy · Jueves')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Empezar sesión' })).toHaveAttribute('href', '/workouts/w1/session/day-thu');
+    expect(screen.getByRole('link', { name: 'Empezar el día pendiente: Martes' })).toHaveAttribute(
       'href',
-      '/workouts/w1/session/day-thu',
+      '/workouts/w1/session/day-tue',
     );
+    expect(screen.queryByRole('link', { name: /Empezar el día de hoy/ })).not.toBeInTheDocument();
   });
 
   it('moves to next week once every routine day is trained', async () => {

@@ -17,15 +17,16 @@ interface NextDay {
 }
 
 /**
- * The earliest routine day not trained yet this week, whatever its weekday:
- * a skipped Monday stays the next workout on Tuesday. Once every routine day
- * is trained, the first one of next week. Also returns today's routine day
- * when it is still pending but is not the next one, to offer it as well.
+ * Today's routine day while it is not trained yet; otherwise the earliest
+ * routine day not trained yet this week, whatever its weekday: a skipped
+ * Monday stays the next workout on Wednesday. Once every routine day is
+ * trained, the first one of next week. When today's day leads but an earlier
+ * one is still pending, also returns that earlier day to offer it as well.
  */
 function resolveNextDay(
   workout: WorkoutResponse,
   trainedDays: ReadonlySet<string>,
-): { next?: NextDay; today?: TrainingDayResponse } {
+): { next?: NextDay; skipped?: TrainingDayResponse } {
   const todayIdx = mondayFirstIndex(new Date());
   const planDays = workout.training_days
     .filter((day) => DAYS.indexOf(day.day_of_week as DayKey) >= 0)
@@ -36,10 +37,11 @@ function resolveNextDay(
   if (pending.length === 0) return { next: { day: planDays[0], when: 'next-week' } };
 
   const first = pending[0];
-  const firstIdx = DAYS.indexOf(first.day_of_week as DayKey);
-  const when = firstIdx < todayIdx ? 'pending' : firstIdx === todayIdx ? 'today' : 'later';
   const today = pending.find((day) => DAYS.indexOf(day.day_of_week as DayKey) === todayIdx);
-  return { next: { day: first, when }, today: today !== first ? today : undefined };
+  if (today) return { next: { day: today, when: 'today' }, skipped: today !== first ? first : undefined };
+
+  const when = DAYS.indexOf(first.day_of_week as DayKey) < todayIdx ? 'pending' : 'later';
+  return { next: { day: first, when } };
 }
 
 export function NextWorkoutCard({ workout, trainedDays }: NextWorkoutCardProps) {
@@ -83,7 +85,7 @@ export function NextWorkoutCard({ workout, trainedDays }: NextWorkoutCardProps) 
     );
   }
 
-  const { next, today } = resolveNextDay(workout, trainedDays);
+  const { next, skipped } = resolveNextDay(workout, trainedDays);
   const nextName = next ? DAY_LABEL[next.day.day_of_week as DayKey] : '';
 
   const dayLabel = !next
@@ -171,14 +173,14 @@ export function NextWorkoutCard({ workout, trainedDays }: NextWorkoutCardProps) 
                 ? `Empezar · ${nextName}`
                 : 'Empezar sesión'}
           </Link>
-          {today && (
+          {skipped && (
             <div style={{ marginTop: '10px' }}>
               <Link
-                to={`/workouts/${workout.id}/session/${today.id}`}
-                aria-label={`Empezar el día de hoy: ${DAY_LABEL[today.day_of_week as DayKey]}`}
+                to={`/workouts/${workout.id}/session/${skipped.id}`}
+                aria-label={`Empezar el día pendiente: ${DAY_LABEL[skipped.day_of_week as DayKey]}`}
                 style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-muted)', textDecoration: 'underline' }}
               >
-                o hoy toca {DAY_LABEL[today.day_of_week as DayKey]}
+                o haz el pendiente del {DAY_LABEL[skipped.day_of_week as DayKey]}
               </Link>
             </div>
           )}
