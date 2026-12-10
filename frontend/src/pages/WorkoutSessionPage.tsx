@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeftRight, CheckCircle2, Flame, Info, Plus, X } from 'lucide-react';
+import { ArrowLeftRight, CheckCircle2, Flame, Info, Plus, TrendingUp, X } from 'lucide-react';
 import { useWorkout } from '../hooks/useWorkouts';
 import { useBodyWeightHistory } from '../hooks/useBodyWeight';
 import { useExercises, useLastSets } from '../hooks/useExercises';
@@ -24,6 +24,7 @@ import { ExerciseSwapSheet } from '../components/sessions/ExerciseSwapSheet';
 import { SessionCardioSection } from '../components/sessions/SessionCardioSection';
 import { SessionCaloriesTooltip } from '../components/sessions/SessionCaloriesTooltip';
 import { ProgressionHintBanner } from '../components/sessions/ProgressionHintBanner';
+import { ProgressChartSheet } from '../components/sessions/ProgressChartSheet';
 import { useCompletedSessionsSince } from '../hooks/useSessionHistory';
 import { useDismissedHints } from '../hooks/useDismissedHints';
 import { bodyWeightOn, estimateSessionCalories, type SessionCalories } from '../lib/calories';
@@ -549,6 +550,8 @@ interface ExerciseBlockProps {
   // The user closed the hint's banner; its marks stay on the sets.
   hintDismissed: boolean;
   onDismissHint: () => void;
+  // Opens the chart of the exercise done here.
+  onShowProgress: () => void;
 }
 
 const swapButtonStyle = {
@@ -602,6 +605,7 @@ function ExerciseBlock({
   hint,
   hintDismissed,
   onDismissHint,
+  onShowProgress,
 }: ExerciseBlockProps) {
   const logsBySet = new Map(logs.map((l) => [l.set_number, l]));
   const totalSets = exercise.sets + extraSets;
@@ -652,50 +656,57 @@ function ExerciseBlock({
           {errorMessage && <p className="text-xs text-danger" style={{ marginTop: '4px' }}>{errorMessage}</p>}
         </div>
       </div>
-      {(onShowHowTo || canSwap || onRemove) && (
-        <div className="mb-3" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-          {onShowHowTo && (
+      <div className="mb-3" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+        <button
+          type="button"
+          onClick={onShowProgress}
+          aria-label={`Progreso de ${exerciseName}`}
+          style={swapButtonStyle}
+        >
+          <TrendingUp size={14} />
+          Progreso
+        </button>
+        {onShowHowTo && (
+          <button
+            type="button"
+            onClick={onShowHowTo}
+            aria-label={`Cómo se hace: ${exerciseName}`}
+            style={howToButtonStyle}
+          >
+            <Info size={14} />
+            Cómo se hace
+          </button>
+        )}
+        {canSwap && (
+          <>
             <button
               type="button"
-              onClick={onShowHowTo}
-              aria-label={`Cómo se hace: ${exerciseName}`}
-              style={howToButtonStyle}
-            >
-              <Info size={14} />
-              Cómo se hace
-            </button>
-          )}
-          {canSwap && (
-            <>
-              <button
-                type="button"
-                onClick={onSwap}
-                aria-label={`Cambiar ejercicio ${exerciseName}`}
-                style={swapButtonStyle}
-              >
-                <ArrowLeftRight size={14} />
-                Cambiar
-              </button>
-              {twinLabel && (
-                <button type="button" onClick={onSwapToTwin} style={swapButtonStyle}>
-                  Cambiar a {twinLabel}
-                </button>
-              )}
-            </>
-          )}
-          {onRemove && (
-            <button
-              type="button"
-              onClick={onRemove}
-              aria-label={`Quitar ${exerciseName}`}
+              onClick={onSwap}
+              aria-label={`Cambiar ejercicio ${exerciseName}`}
               style={swapButtonStyle}
             >
-              <X size={14} />
-              Quitar
+              <ArrowLeftRight size={14} />
+              Cambiar
             </button>
-          )}
-        </div>
-      )}
+            {twinLabel && (
+              <button type="button" onClick={onSwapToTwin} style={swapButtonStyle}>
+                Cambiar a {twinLabel}
+              </button>
+            )}
+          </>
+        )}
+        {onRemove && (
+          <button
+            type="button"
+            onClick={onRemove}
+            aria-label={`Quitar ${exerciseName}`}
+            style={swapButtonStyle}
+          >
+            <X size={14} />
+            Quitar
+          </button>
+        )}
+      </div>
       {hint && !hintDismissed && <ProgressionHintBanner hint={hint} onDismiss={onDismissHint} />}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
         {Array.from({ length: totalSets }, (_, i) => i + 1).map((setNum) => {
@@ -860,8 +871,10 @@ export function WorkoutSessionPage() {
   const [historyFrom] = useState(() =>
     new Date(Date.now() - HISTORY_WEEKS * 7 * 86_400_000).toISOString().slice(0, 10),
   );
-  const { data: completedHistory } = useCompletedSessionsSince(historyFrom);
+  const { data: completedHistory, isLoading: historyLoading } = useCompletedSessionsSince(historyFrom);
   const dismissedHints = useDismissedHints(newSession?.id ?? '');
+  // Exercise whose progress chart is open.
+  const [progressFor, setProgressFor] = useState<{ exerciseId: string; exerciseName: string } | null>(null);
   function hintFor(doneId: string, slot: WorkoutExerciseResponse, isBodyweight: boolean): ProgressionHint | null {
     if (newSession?.status !== 'in_progress') return null;
     const lastDone = latestSessionSets(completedHistory?.items ?? [], doneId, slot.sets);
@@ -1448,6 +1461,7 @@ export function WorkoutSessionPage() {
                   hint={hintFor(doneId, exercise, isBodyweight)}
                   hintDismissed={dismissedHints.isDismissed(hintKey)}
                   onDismissHint={() => dismissedHints.dismiss(hintKey)}
+                  onShowProgress={() => setProgressFor({ exerciseId: doneId, exerciseName })}
                   logs={exerciseLogs}
                   lastSets={lastSetsByExercise.get(doneId) ?? new Map()}
                   swappedFrom={isSwapped ? (plannedExercise?.name ?? exercise.exercise_id) : null}
@@ -1509,6 +1523,7 @@ export function WorkoutSessionPage() {
                   hint={hintFor(extra.exercise_id, slot, isBodyweight)}
                   hintDismissed={dismissedHints.isDismissed(extra.id)}
                   onDismissHint={() => dismissedHints.dismiss(extra.id)}
+                  onShowProgress={() => setProgressFor({ exerciseId: extra.exercise_id, exerciseName })}
                   logs={session.logs.filter((l) => l.session_extra_exercise_id === extra.id)}
                   lastSets={lastSetsByExercise.get(extra.exercise_id) ?? new Map()}
                   swappedFrom={null}
@@ -1647,6 +1662,15 @@ export function WorkoutSessionPage() {
               exerciseName={howTo.exerciseName}
               guide={howTo.guide}
               onClose={() => setHowTo(null)}
+            />
+          )}
+          {progressFor && (
+            <ProgressChartSheet
+              exerciseId={progressFor.exerciseId}
+              exerciseName={progressFor.exerciseName}
+              history={completedHistory?.items ?? []}
+              isLoading={historyLoading}
+              onClose={() => setProgressFor(null)}
             />
           )}
         </>

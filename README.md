@@ -16,7 +16,7 @@ The target use case is the person who wants a structured gym log without the noi
 - **Rest timer** — countdown and ascending modes, preset buttons (1:00 / 1:30 / 2:00 / 3:00), Wake Lock keeps the screen on
 - **Sticky timer FAB** — floating button follows scroll so the timer is always one tap away, pulses green while running
 - **Personal records** — auto-detected on session complete; session detail shows a PR badge per set
-- **Weight progress chart** — per-exercise line chart of max weight over time
+- **Weight progress chart** — per-exercise line chart of max weight over time; in a session, every exercise has a "Progreso" button with its latest completed sessions as estimated 1RM (Epley) or heaviest weight (most reps for bodyweight), first / current / progression tiles and the sessions in a row without improving
 - **Session history** — infinite scroll with workout / date / status filters; tap any entry to see the full session detail
 - **Dashboard** — streak card, weekly volume chart, next workout suggestion, and recent activity feed
 - **User preferences** — configurable default rest interval and weight units (kg / lb)

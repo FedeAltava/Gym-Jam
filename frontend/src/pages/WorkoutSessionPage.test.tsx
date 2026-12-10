@@ -1530,3 +1530,95 @@ describe('Progression hints', () => {
     expect(setField(card, 'Repeticiones', 1)).not.toHaveAttribute('data-mark');
   });
 });
+
+// ---------------------------------------------------------------------------
+// Exercise progress — chart of the exercise's latest completed sessions
+// ---------------------------------------------------------------------------
+
+// Press banca: 1RM 40 → 42.3 → 44.3, then three sessions without beating 44.3.
+const PROGRESS_HISTORY = [
+  completedSession('p1', '2026-11-03T06:30:00Z', [['e1', 1, 10, 30]]),
+  completedSession('p2', '2026-11-10T06:30:00Z', [['e1', 1, 9, 32.5]]),
+  completedSession('p3', '2026-11-17T06:30:00Z', [['e1', 1, 8, 35]]),
+  completedSession('p4', '2026-11-24T06:30:00Z', [['e1', 1, 8, 35]]),
+  completedSession('p5', '2026-12-01T06:30:00Z', [
+    ['e1', 1, 7, 35],
+    ['e2', 1, 7, null],
+  ]),
+  completedSession('p6', '2026-12-08T06:30:00Z', [
+    ['e1', 1, 8, 35],
+    ['e2', 1, 8, null],
+    ['e2', 2, 9, null],
+  ]),
+];
+
+describe('Exercise progress', () => {
+  afterEach(() => sessionStorage.clear());
+
+  it('opens the progress of an exercise from its card, with the estimated 1RM by default', async () => {
+    const user = await resumeSession({ completedHistory: PROGRESS_HISTORY });
+
+    await user.click(within(exerciseCard('Press banca')).getByRole('button', { name: 'Progreso de Press banca' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Progreso de Press banca' });
+    expect(within(dialog).getByText('Últimas 6 sesiones')).toBeInTheDocument();
+    expect(within(dialog).getByText('· 3 sin mejorar')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: '1RM estimado' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(dialog).getByRole('img', { name: '1RM estimado de las últimas 6 sesiones' })).toBeInTheDocument();
+    expect(within(dialog).getByText('40,0 kg')).toBeInTheDocument();
+    expect(within(dialog).getByText('44,3 kg')).toBeInTheDocument();
+    expect(within(dialog).getByText('+4,3 kg')).toBeInTheDocument();
+    expect(within(dialog).getByText('+11 %')).toBeInTheDocument();
+  });
+
+  it('switches the chart to the heaviest weight of each session', async () => {
+    const user = await resumeSession({ completedHistory: PROGRESS_HISTORY });
+    await user.click(within(exerciseCard('Press banca')).getByRole('button', { name: 'Progreso de Press banca' }));
+    const dialog = screen.getByRole('dialog', { name: 'Progreso de Press banca' });
+
+    await user.click(within(dialog).getByRole('button', { name: 'Peso máximo' }));
+
+    expect(within(dialog).getByRole('button', { name: 'Peso máximo' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(dialog).getByRole('img', { name: 'Peso máximo de las últimas 6 sesiones' })).toBeInTheDocument();
+    expect(within(dialog).getByText('30 kg')).toBeInTheDocument();
+    expect(within(dialog).getByText('+5 kg')).toBeInTheDocument();
+    expect(within(dialog).getByText('+17 %')).toBeInTheDocument();
+    // Stalling is judged on the estimated 1RM, whatever the chart shows.
+    expect(within(dialog).getByText('· 3 sin mejorar')).toBeInTheDocument();
+  });
+
+  it('closes the progress with Cerrar', async () => {
+    const user = await resumeSession({ completedHistory: PROGRESS_HISTORY });
+    await user.click(within(exerciseCard('Press banca')).getByRole('button', { name: 'Progreso de Press banca' }));
+
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cerrar' }));
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('tracks the most reps of a bodyweight exercise, without the metric switch', async () => {
+    const user = await resumeSession({ completedHistory: PROGRESS_HISTORY });
+
+    await user.click(within(exerciseCard('Dominadas')).getByRole('button', { name: 'Progreso de Dominadas' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Progreso de Dominadas' });
+    expect(within(dialog).getByText('Últimas 2 sesiones')).toBeInTheDocument();
+    expect(within(dialog).getByRole('img', { name: 'Repeticiones máximas de las últimas 2 sesiones' })).toBeInTheDocument();
+    expect(within(dialog).getByText('7 reps')).toBeInTheDocument();
+    expect(within(dialog).getByText('9 reps')).toBeInTheDocument();
+    expect(within(dialog).getByText('+2 reps')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Peso máximo' })).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/sin mejorar/)).not.toBeInTheDocument();
+  });
+
+  it('is on every exercise card and says so when the exercise has no sessions yet', async () => {
+    const user = await resumeSession();
+
+    expect(screen.getAllByRole('button', { name: /^Progreso de / })).toHaveLength(2);
+    await user.click(within(exerciseCard('Press banca')).getByRole('button', { name: 'Progreso de Press banca' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Progreso de Press banca' });
+    expect(await within(dialog).findByText('Aún no hay sesiones de este ejercicio.')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('img')).not.toBeInTheDocument();
+  });
+});
